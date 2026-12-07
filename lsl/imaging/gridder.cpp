@@ -193,26 +193,9 @@ void compute_gridding(long nVis,
                       OutRealType* corr) {
     // Setup
     long i, j, l, m;
-    
-    Py_BEGIN_ALLOW_THREADS
-    
-    // Figure out the w-planes to use
     int nPlanes = 0;
     long *planeStart, *planeStop;
-    planeStart = (long *) malloc(MAX_W_PLANES*sizeof(long));
-    planeStop = (long *) malloc(MAX_W_PLANES*sizeof(long));
-    nPlanes = compute_planes(nVis, wRes, w, planeStart, planeStop);
-    
-    // Fill in the 1-D gridding kernel
     double *kernel1D;
-    kernel1D = (double *) aligned64_malloc((GRID_KERNEL_SIZE*GRID_KERNEL_OVERSAMPLE/2+1)*sizeof(double));
-    kaiser_bessel_1d_kernel_filler(kernel1D);
-    
-    long secStart, secStop;
-    double avgW, ci, cj, temp, temp2;
-    long pi, pj, gi, gj;
-    Complex32 *suv, *sbm, *kern;
-    static float norm = (float) 1.0 / (nPixSide * nPixSide);
     
     // FFT setup
     Complex32* inP;
@@ -226,6 +209,23 @@ void compute_gridding(long nVis,
                            reinterpret_cast<fftwf_complex*>(inP), \
                            reinterpret_cast<fftwf_complex*>(inP), \
                            FFTW_BACKWARD, FFTW_ESTIMATE);
+    
+    Py_BEGIN_ALLOW_THREADS
+    
+    // Figure out the w-planes to use
+    planeStart = (long *) malloc(MAX_W_PLANES*sizeof(long));
+    planeStop = (long *) malloc(MAX_W_PLANES*sizeof(long));
+    nPlanes = compute_planes(nVis, wRes, w, planeStart, planeStop);
+    
+    // Fill in the 1-D gridding kernel
+    kernel1D = (double *) aligned64_malloc((GRID_KERNEL_SIZE*GRID_KERNEL_OVERSAMPLE/2+1)*sizeof(double));
+    kaiser_bessel_1d_kernel_filler(kernel1D);
+    
+    long secStart, secStop;
+    double avgW, ci, cj, temp, temp2;
+    long pi, pj, gi, gj;
+    Complex32 *suv, *sbm, *kern;
+    float norm = (float) 1.0 / (nPixSide * nPixSide);
     
     // Go!
     #ifdef _OPENMP
@@ -338,20 +338,20 @@ void compute_gridding(long nVis,
         fftwf_free(kern);
     }
     
+    Py_END_ALLOW_THREADS
+    
     // Correct for the kernel
     compute_kernel_correction(nPixSide, kernel1D, corr);
     
     // Cleanup
-    fftwf_destroy_plan(pF);
-    fftwf_destroy_plan(pR);
-    fftwf_free(inP);
-    
     aligned64_free(kernel1D);
     
     free(planeStart);
     free(planeStop);
     
-    Py_END_ALLOW_THREADS
+    fftwf_destroy_plan(pF);
+    fftwf_destroy_plan(pR);
+    fftwf_free(inP);
 }
 
 

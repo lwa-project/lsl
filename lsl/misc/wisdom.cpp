@@ -41,8 +41,6 @@ static PyObject *buildWisdom(PyObject *self, PyObject *args) {
         return NULL;
     }
     
-    Py_BEGIN_ALLOW_THREADS
-    
     if(!fftwf_import_system_wisdom()) {
         std::cout << "Warning: system wisdom file not found, continuing" << std::endl;
     }
@@ -153,8 +151,6 @@ static PyObject *buildWisdom(PyObject *self, PyObject *args) {
     }
     fftwf_export_wisdom_to_file(fh);
     fclose(fh);
-    
-    Py_END_ALLOW_THREADS
     
     output = Py_True;
     Py_INCREF(output);
