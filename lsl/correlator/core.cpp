@@ -131,8 +131,6 @@ void compute_fengine_real(long nStand,
     // Setup
     long ij, i, j, k, l;
     
-    Py_BEGIN_ALLOW_THREADS
-    
     // Create the FFTW plan     
     float *inP, *in;                          
     Complex32 *outP, *out;
@@ -144,6 +142,8 @@ void compute_fengine_real(long nStand,
                                 inP, NULL, 1, 2*nChan, \
                                 reinterpret_cast<fftwf_complex*>(outP), NULL, 1, nChan+1, \
                                 FFTW_ESTIMATE);
+    
+    Py_BEGIN_ALLOW_THREADS
     
     // Data indexing and access
     long secStart;
@@ -206,8 +206,8 @@ void compute_fengine_real(long nStand,
             }
             
             for(k=0; k<nChan; k++) {
-                *(fdomain + nChan*nFFT*i + nFFT*k + j)  = cleanFactor * out[k];
-                *(fdomain + nChan*nFFT*i + nFFT*k + j) *= *(rot + nChan*i + k);
+                *(fdomain + nChan*nFFT*i + nFFT*k + j) = fcm(cleanFactor * out[k],
+                                                             *(rot + nChan*i + k));
             }
             
             *(valid + nFFT*i + j) = (unsigned char) cleanFactor;
@@ -218,12 +218,11 @@ void compute_fengine_real(long nStand,
     }
     aligned64_free(rot);
     
+    Py_END_ALLOW_THREADS
+    
     fftwf_destroy_plan(p);
     fftwf_free(inP);
     fftwf_free(outP);
-    
-    Py_END_ALLOW_THREADS
-    
 }
 
 
@@ -246,8 +245,6 @@ void compute_fengine_complex(long nStand,
     // Setup
     long ij, i, j, k, l;
     
-    Py_BEGIN_ALLOW_THREADS
-    
     // Create the FFTW plan
     Complex32 *inP, *in;
     inP = (Complex32*) fftwf_malloc(sizeof(Complex32) * nChan*nTap);
@@ -257,6 +254,8 @@ void compute_fengine_complex(long nStand,
                           reinterpret_cast<fftwf_complex*>(inP), NULL, 1, nChan, \
                           reinterpret_cast<fftwf_complex*>(inP), NULL, 1, nChan, \
                           FFTW_FORWARD, FFTW_ESTIMATE);
+    
+    Py_BEGIN_ALLOW_THREADS
     
     // Data indexing and access
     long secStart;
@@ -313,12 +312,12 @@ void compute_fengine_complex(long nStand,
             }
             
             for(k=0; k<nChan/2; k++) {
-                *(fdomain + nChan*nFFT*i + nFFT*k + j)  = cleanFactor * in[k+nChan/2+nChan%2];
-                *(fdomain + nChan*nFFT*i + nFFT*k + j) *= *(rot + nChan*i + k);
+                *(fdomain + nChan*nFFT*i + nFFT*k + j) = fcm(cleanFactor * in[k+nChan/2+nChan%2],
+                                                             *(rot + nChan*i + k));
             }
             for(k=nChan/2; k<nChan; k++) {
-                *(fdomain + nChan*nFFT*i + nFFT*k + j)  = cleanFactor * in[k-nChan/2];
-                *(fdomain + nChan*nFFT*i + nFFT*k + j) *= *(rot + nChan*i + k);
+                *(fdomain + nChan*nFFT*i + nFFT*k + j) = fcm(cleanFactor * in[k-nChan/2],
+                                                             *(rot + nChan*i + k));
             }
             
             *(valid + nFFT*i + j) = (unsigned char) cleanFactor;
@@ -328,10 +327,10 @@ void compute_fengine_complex(long nStand,
     }
     aligned64_free(rot);
     
+    Py_END_ALLOW_THREADS
+    
     fftwf_destroy_plan(p);
     fftwf_free(inP);
-    
-    Py_END_ALLOW_THREADS
 }
 
 
@@ -762,12 +761,14 @@ void compute_xengine_two(long nStand,
     constexpr int scale = std::is_same<InType, int8_t>::value ? 2 : 1;
     
     // Mapper for baseline number to stand 1, stand 2
-    long s1, s2, mapper[nBL][2];
+    long s1, s2, *mapper;
     long k = 0;
+    mapper = (long*) aligned64_malloc(nBL*2 * sizeof(long));
     for(s1=0; s1<nStand; s1++) {
         for(s2=s1; s2<nStand; s2++) {
-            mapper[k][0] = s1;
-            mapper[k++][1] = s2;
+            mapper[2*k] = s1;
+            mapper[2*k+1] = s2;
+            k++;
         }
     }
     
@@ -788,15 +789,17 @@ void compute_xengine_two(long nStand,
         for(bl=0; bl<nBL; bl++) {
             nActVis = 0;
             for(f=0; f<nFFT; f++) {
-                nActVis += (long) (*(valid1 + mapper[bl][0]*nFFT + f) & *(valid2 + mapper[bl][1]*nFFT + f));
+                nActVis += (long) (*(valid1 + mapper[2*bl]*nFFT + f) & *(valid2 + mapper[2*bl+1]*nFFT + f));
             }
             
             for(c=0; c<nChan; c++) {
-                blas_dotc_sub(nFFT, (data2 + scale*mapper[bl][1]*nChan*nFFT + scale*c*nFFT), 1, (data1 + scale*mapper[bl][0]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
+                blas_dotc_sub(nFFT, (data2 + scale*mapper[2*bl+1]*nChan*nFFT + scale*c*nFFT), 1, (data1 + scale*mapper[2*bl]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
                 *(dataA + bl*nChan + c) = tempVis / (float) nActVis;
             }
         }
     }
+    
+    aligned64_free(mapper);
     
     Py_END_ALLOW_THREADS
     
@@ -819,12 +822,14 @@ void compute_xengine_three(long nStand,
     constexpr int scale = std::is_same<InType, int8_t>::value ? 2 : 1;
     
     // Mapper for baseline number to stand 1, stand 2
-    long s1, s2, mapper[nBL][2];
+    long s1, s2, *mapper;
     long k = 0;
+    mapper = (long*) aligned64_malloc(nBL*2 * sizeof(long));
     for(s1=0; s1<nStand; s1++) {
         for(s2=s1; s2<nStand; s2++) {
-            mapper[k][0] = s1;
-            mapper[k++][1] = s2;
+            mapper[2*k] = s1;
+            mapper[2*k+1] = s2;
+            k++;
         }
     }
     
@@ -848,31 +853,33 @@ void compute_xengine_three(long nStand,
             nActVisCross0 = 0;
             nActVisCross1 = 0;
             for(f=0; f<nFFT; f++) {
-                nActVisPureX  += (long) (*(validX + mapper[bl][0]*nFFT + f) & *(validX + mapper[bl][1]*nFFT + f));
-                nActVisPureY  += (long) (*(validY + mapper[bl][0]*nFFT + f) & *(validY + mapper[bl][1]*nFFT + f));
-                nActVisCross0 += (long) (*(validX + mapper[bl][0]*nFFT + f) & *(validY + mapper[bl][1]*nFFT + f));
-                nActVisCross1 += (long) (*(validY + mapper[bl][0]*nFFT + f) & *(validX + mapper[bl][1]*nFFT + f));
+                nActVisPureX  += (long) (*(validX + mapper[2*bl]*nFFT + f) & *(validX + mapper[2*bl+1]*nFFT + f));
+                nActVisPureY  += (long) (*(validY + mapper[2*bl]*nFFT + f) & *(validY + mapper[2*bl+1]*nFFT + f));
+                nActVisCross0 += (long) (*(validX + mapper[2*bl]*nFFT + f) & *(validY + mapper[2*bl+1]*nFFT + f));
+                nActVisCross1 += (long) (*(validY + mapper[2*bl]*nFFT + f) & *(validX + mapper[2*bl+1]*nFFT + f));
             }
             
             for(c=0; c<nChan; c++) {
                 // XX
-                blas_dotc_sub(nFFT, (dataX + scale*mapper[bl][1]*nChan*nFFT + scale*c*nFFT), 1, (dataX + scale*mapper[bl][0]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
+                blas_dotc_sub(nFFT, (dataX + scale*mapper[2*bl+1]*nChan*nFFT + scale*c*nFFT), 1, (dataX + scale*mapper[2*bl]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
                 *(dataA + 0*nBL*nChan + bl*nChan + c) = tempVis / (float) nActVisPureX;
                 
                 // XY
-                blas_dotc_sub(nFFT, (dataY + scale*mapper[bl][1]*nChan*nFFT + scale*c*nFFT), 1, (dataX + scale*mapper[bl][0]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
+                blas_dotc_sub(nFFT, (dataY + scale*mapper[2*bl+1]*nChan*nFFT + scale*c*nFFT), 1, (dataX + scale*mapper[2*bl]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
                 *(dataA + 1*nBL*nChan + bl*nChan + c) = tempVis / (float) nActVisCross0;
                 
                 // YX
-                blas_dotc_sub(nFFT, (dataX + scale*mapper[bl][1]*nChan*nFFT + scale*c*nFFT), 1, (dataY + scale*mapper[bl][0]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
+                blas_dotc_sub(nFFT, (dataX + scale*mapper[2*bl+1]*nChan*nFFT + scale*c*nFFT), 1, (dataY + scale*mapper[2*bl]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
                 *(dataA + 2*nBL*nChan + bl*nChan + c) = tempVis / (float) nActVisCross1;
                 
                 // YY
-                blas_dotc_sub(nFFT, (dataY + scale*mapper[bl][1]*nChan*nFFT + scale*c*nFFT), 1, (dataY + scale*mapper[bl][0]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
+                blas_dotc_sub(nFFT, (dataY + scale*mapper[2*bl+1]*nChan*nFFT + scale*c*nFFT), 1, (dataY + scale*mapper[2*bl]*nChan*nFFT + scale*c*nFFT), 1, &tempVis);
                 *(dataA + 3*nBL*nChan + bl*nChan + c) = tempVis / (float) nActVisPureY;
             }
         }
     }
+    
+    aligned64_free(mapper);
     
     Py_END_ALLOW_THREADS
     

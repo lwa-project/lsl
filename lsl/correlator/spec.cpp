@@ -46,8 +46,6 @@ void compute_spec_real(long nStand,
     // Setup
     long i, j, k, l;
     
-    Py_BEGIN_ALLOW_THREADS
-    
     // Create the FFTW plan                          
     float *inP, *in;                          
     Complex32 *outP, *out;
@@ -59,6 +57,8 @@ void compute_spec_real(long nStand,
                                 inP, NULL, 1, 2*nChan, \
                                 reinterpret_cast<fftwf_complex*>(outP), NULL, 1, nChan+1, \
                                 FFTW_ESTIMATE);
+    
+    Py_BEGIN_ALLOW_THREADS
     
     // Data indexing and access
     long secStart;
@@ -130,11 +130,11 @@ void compute_spec_real(long nStand,
         fftwf_free(in);
         fftwf_free(out);
     }
+    Py_END_ALLOW_THREADS
+    
     fftwf_destroy_plan(p);
     fftwf_free(inP);
     fftwf_free(outP);
-    
-    Py_END_ALLOW_THREADS
 }
 
 
@@ -152,8 +152,6 @@ void compute_spec_complex(long nStand,
     // Setup
     long i, j, k, l;
     
-    Py_BEGIN_ALLOW_THREADS
-    
     // Create the FFTW plan
     Complex32 *inP, *in;
     inP = (Complex32*) fftwf_malloc(sizeof(Complex32) * nChan*nTap);
@@ -163,6 +161,8 @@ void compute_spec_complex(long nStand,
                             reinterpret_cast<fftwf_complex*>(inP), NULL, 1, nChan, \
                             reinterpret_cast<fftwf_complex*>(inP), NULL, 1, nChan, \
                             FFTW_FORWARD, FFTW_ESTIMATE);
+    
+    Py_BEGIN_ALLOW_THREADS
     
     // Data indexing and access
     long secStart;
@@ -234,10 +234,11 @@ void compute_spec_complex(long nStand,
         fftwf_free(in);
         aligned64_free(temp2);
     }
-    fftwf_destroy_plan(p);
-    fftwf_free(inP);
     
     Py_END_ALLOW_THREADS
+    
+    fftwf_destroy_plan(p);
+    fftwf_free(inP);
 }
 
 

@@ -134,3 +134,15 @@ template<typename T>
 inline T abs2(std::complex<T> z) {
     return z.real()*z.real() + z.imag()*z.imag();
 }
+
+
+/*
+  Complex multiply
+*/
+
+template<typename T>
+inline std::complex<T> fcm(std::complex<T> x, std::complex<T> y) {
+    T real = x.real() * y.real() - x.imag() * y.imag();
+    T imag = x.real() * y.imag() + x.imag() * y.real();
+    return std::complex<T> (real, imag);
+}
