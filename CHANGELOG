@@ -3,6 +3,8 @@
  * Fixed the amplitude solutions in lsl.imaging.selfcal when combined with phase or delay
  * Fixed lsl.imaging.selfcal.delay_and_phase not converging by solving for the delays and phase offsets jointly
  * Switched lsl.imaging.selfcal to sparse matrices for faster, lower memory solutions
+ * Improved thread safety of FFT-related extensions
+ * Fixed a normalization problem in lsl.imaging._gridder
 
 4.0.1:
  * Fixed a bug that caused the astrostatus.py script to crash
