@@ -33,7 +33,7 @@ inline void blas_dotc_sub(const int N,
                           OType* dotc) {
     OType accum = 0.0;
     for(int i=0; i<N; i++) {
-        accum += conj(*X) * *Y;
+        accum += fcm(conj(*X), *Y);
         X += incX;
         Y += incY;
     }
@@ -55,7 +55,7 @@ inline void blas_dotc_sub(const int N,
     for(int i=0; i<N; i++) {
         PX = OType(*X, *(X+1));
         PY = OType(*Y, *(Y+1));
-        accum += conj(PX) * PY;
+        accum += fcm(conj(PX), PY);
         X += 2*incX;
         Y += 2*incY;
     }
