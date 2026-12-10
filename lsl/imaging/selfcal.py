@@ -12,7 +12,7 @@ supported self-calibration methods are:
    Fixed the amplitude solutions when combined with phase or delay
    Solve for the delays and phase offsets jointly in delay_and_phase
    Switched to sparse matrices and scipy.sparse.linalg.lsqr for the solutions
-   Added `check_delays` to check `delay_only` solutions for cycle ambiguities
+   Added :func:`lsl.imaging.selfcal.check_delays` to check :func:`lsl.imaging.selfcal.delay_only` solutions for cycle ambiguities
 
 .. versionchanged:: 3.0.8
    Added support for Tikhonov regularization and exposed the loop gain
@@ -531,12 +531,15 @@ def delay_and_phase(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, m
 
 class DelayStatus(enum.IntEnum):
     """
-    Per-antenna results from `check_delays`.
+    Per-antenna results from :func:`lsl.imaging.selfcal.check_delays`.
     """
     
-    OK        = 0    # delay is on the best cycle
-    MOVED     = 1    # delay was shifted to a better cycle
-    UNCERTAIN = 2    # delay could not be checked or the best cycle is not clear
+    #: Delay is on the best cycle
+    OK        = 0
+    #: Delay was shifted to a better cycle
+    MOVED     = 1
+    #: Delay could not be checked or the best cycle is not clear
+    UNCERTAIN = 2
 
 
 def _build_cross_spectra(aa, dataSet, simSet, chan, pol, delays):
@@ -579,36 +582,37 @@ def _build_cross_spectra(aa, dataSet, simSet, chan, pol, delays):
 
 def check_delays(aa, dataSet, simSet, chan, pol, delays, search_range=None, min_coherence=0.5, min_improvement=0.3, ambiguity_ratio=0.9, return_details=False):
     """
-    Check a set of delays in ns from `delay_only` for antennas that are off
-    by one or more cycles.  Each antenna is tested on its own over trial
-    shifts of +/- `search_range` ns (default is two cycles at the lowest
-    frequency) using the full-band real coherence with the model.
+    Check a set of delays in ns from :func:`lsl.imaging.selfcal.delay_only`
+    for antennas that are off by one or more cycles.  Each antenna is tested
+    on its own over trial shifts of +/- `search_range` ns (default is two
+    cycles at the lowest frequency) using the full-band real coherence with
+    the model.
     
-    An antenna is flagged as DelayStatus.UNCERTAIN and left unchanged if its
-    peak coherence is below `min_coherence` of the array median or if a
-    second peak, at least half a cycle at the highest frequency away, is
-    above `ambiguity_ratio` of its best peak.  Otherwise, it is shifted and
-    flagged as DelayStatus.MOVED if the best shift improves the coherence by
-    more than `min_improvement` of the array median.
+    An antenna is flagged as :attr:`lsl.imaging.selfcal.DelayStatus.UNCERTAIN`
+    and left unchanged if its peak coherence is below `min_coherence` of the
+    array median or if a second peak, at least half a cycle at the highest
+    frequency away, is above `ambiguity_ratio` of its best peak.  Otherwise,
+    it is shifted and flagged as :attr:`lsl.imaging.selfcal.DelayStatus.MOVED`
+    if the best shift improves the coherence by more than `min_improvement`
+    of the array median.
     
-    Returns the updated delays and a list of DelayStatus values.  If
-    `return_details` is True a dictionary of the trial shifts, coherence
-    curves, and thresholds is also returned.
-    
-    Since each antenna is checked independently, any moves should be
-    followed by another solver pass, e.g.:
-    
-        >>> cal, delays = selfcal.delay_only(aa, data, sim, chan, pol)
-        >>> delays, status = selfcal.check_delays(aa, data, sim, chan, pol, delays)
-        >>> if selfcal.DelayStatus.MOVED in status:
-        ...     data = vis.scale_data(data, np.ones(len(delays)), delays)
-        ...     cal, resid = selfcal.delay_only(aa, data, sim, chan, pol)
-        ...     delays += resid
-        
+    Returns the updated delays and a list of
+    :class:`lsl.imaging.selfcal.DelayStatus` values.  If `return_details` is
+    True a dictionary of the trial shifts, coherence curves, and thresholds is
+    also returned.
+
     .. note::
-        The check needs the same (u,v) cut as the solver since short baselines
-        that are dominated by unmodeled diffuse emission produce false moves.
-        
+        Each antenna is tested with all of the others held fixed and moves
+        are quantized to the trial grid so the updated delays should not be
+        taken as a joint solution.  A joint solution can be obtained by
+        re-running :func:`lsl.imaging.selfcal.delay_only` on data corrected by
+        the returned delays.
+
+    .. note::
+        This checker assumes that the model describes the data.  Baselines
+        dominated by unmodeled emission, e.g., short baselines that see diffuse
+        emission, can produce false moves.
+
     .. versionadded:: 4.0.2
     """
     
