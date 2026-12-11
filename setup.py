@@ -298,7 +298,7 @@ class lsl_build(build):
 
 class lsl_build_ext(build_ext):
     user_options = build_ext.user_options \
-                   + [('with-gls=', None, 'Installation path for GSL'),] \
+                   + [('with-gsl=', None, 'Installation path for GSL'),] \
                    + [('with-fftw=', None, 'Installation path for single precision FFTW3'),]
     
     def initialize_options(self, *args, **kwargs):
