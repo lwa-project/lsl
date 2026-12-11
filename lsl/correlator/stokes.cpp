@@ -747,7 +747,7 @@ void compute_xengine_three(long nStand,
     }
     
     // Cross-multiplication and accumulation
-    int nBlasThreads = blas_threads_begin();
+    blas_threads_begin();
     
     #ifdef _OPENMP
         #pragma omp parallel default(shared) private(bl, c, s1, s2)
@@ -802,7 +802,7 @@ void compute_xengine_three(long nStand,
         aligned64_free(bufferY);
     }
     
-    blas_threads_end(nBlasThreads);
+    blas_threads_end();
     
     aligned64_free(nActVis);
     aligned64_free(mapper);

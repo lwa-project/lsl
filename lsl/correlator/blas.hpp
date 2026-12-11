@@ -71,6 +71,7 @@ inline void blas_dotc_sub(const int N,
 
 #ifdef LSL_HAVE_OPENBLAS
 
+#include <mutex>
 #include <cblas.h>
 
 // Working type for the BLAS calls - CI8 is unpacked to single precision
@@ -136,15 +137,33 @@ inline const Complex32* blas_channel_rows(const int8_t* data, long nStand, long 
 }
 
 // OpenBLAS is called from inside OpenMP loops so its own threading is turned
-// off for the duration and then restored
-inline int blas_threads_begin() {
-    int n = openblas_get_num_threads();
-    openblas_set_num_threads(1);
-    return n;
+// off while any X engine in this module is running.  The first caller in saves
+// the thread count and the last one out restores it.  This is per module so
+// concurrent X engine calls into both _core and _stokes are not coordinated.
+static inline void blas_threads_control(bool begin) {
+    static std::mutex lock;
+    static long users = 0;
+    static int saved = 1;
+    
+    std::lock_guard<std::mutex> guard(lock);
+    if( begin ) {
+        if( users++ == 0 ) {
+            saved = openblas_get_num_threads();
+            openblas_set_num_threads(1);
+        }
+    } else {
+        if( --users == 0 ) {
+            openblas_set_num_threads(saved);
+        }
+    }
 }
 
-inline void blas_threads_end(int n) {
-    openblas_set_num_threads(n);
+static inline void blas_threads_begin() {
+    blas_threads_control(true);
+}
+
+static inline void blas_threads_end() {
+    blas_threads_control(false);
 }
 
 #endif // LSL_HAVE_OPENBLAS
