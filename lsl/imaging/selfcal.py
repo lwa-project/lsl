@@ -1,12 +1,30 @@
 """
-Simple self-calibration module for correlated LWA data.  The 
-supported self-calibration methods are:
- * phase-only
- * amplitude and phase
- * delay-only
- * amplitude and delay
- * delay/phase offset
- * amplitude and delay/phase offset
+Simple self-calibration module for correlated LWA data.  The solvers work
+on data in a :class:`lsl.imaging.data.VisibilityDataSet` and a model sky from
+:func:`lsl.sim.vis.build_sim_data` for a given polarization and channel(s).
+The supported self-calibration methods are:
+
+ * phase-only (:func:`lsl.imaging.selfcal.phase_only`)
+ * delay-only (:func:`lsl.imaging.selfcal.delay_only`)
+ * delay/phase offset (:func:`lsl.imaging.selfcal.delay_and_phase`)
+
+each of which can also solve for the amplitudes with `amplitude`.  The
+solutions are relative to the stand given by `ref_ant` (default is the first
+antenna).  In each iteration the delay and phase corrections are multiplied
+by a factor of `loop_gain` before they are applied, making the solution an
+exponential smoothing of the per-iteration solutions with `loop_gain` as the
+smoothing factor.  The amplitude corrections are applied in full.  A solver
+exits when either `max_iter` iterations are reached or the maximum absolute
+value of the relevant correction drops below its cutoff:
+
+ * `amplitude_cutoff` - 1.001,
+ * `phase_cutoff` - 0.01 radians, and
+ * `delay_cutoff` - 0.2 ns (0.01 radians over 10 MHz)
+
+Tikhonov regularization is also supported through `inv_epsilon`, which
+controls the degree of regularization.  For details see
+https://en.wikipedia.org/wiki/Ridge_regression.  Setting `inv_epsilon` to zero
+(the default) disables this feature.
 
 .. versionchanged:: 4.0.2
    Fixed the amplitude solutions when combined with phase or delay
@@ -235,31 +253,8 @@ def _solve(A, C, inv_epsilon=0.0):
 
 def _self_cal(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_iter=30, amplitude=False, phase_only=False, delay_only=False, delay_and_phase=False, amplitude_cutoff=1.001, phase_cutoff=0.01, delay_cutoff=0.2, inv_epsilon=0.0):
     """
-    Function used to perform a variety of self-calibration strategies on 
-    data stored in a readUVData dictionary and a model sky stored in a 
-    lsl.sim.vis.buildSimSky dictionary for a given polarization and 
-    channel(s).
-    
-    The supported self-cal. schemes are:
-     * phase-only
-     * amplitude and phase
-     * delay-only
-     * amplitude and delay
-     * delay/phase offset
-     * amplitude and delay/phase offset
-    
-    The function exits when either the maximum number of iterations is 
-    reached (max_iter) or the maximum absolute value of the relevant quantity
-    drops below the quantity's cutoff value.  The cutoff keywords and 
-    their default values are:
-     * amplitude_cutoff - 1.001, 
-     * phase_cutoff - 0.01 radians, and
-     * delay_cutoff - 0.2 ns (0.01 radians over 10 MHz)
-     
-    Tikhonov regularization is also supported with the `inv_epsilon` keyword
-    that controls the degree regularization.  For details see:
-      https://en.wikipedia.org/wiki/Ridge_regpression
-    Setting `inv_epsilon` to zero (the default) disables this feature.
+    Common solver behind the public self-calibration functions.  See the
+    module docstring for the methods, cutoffs, and regularization.
     """
 
     # Make sure we have the right polarization
@@ -437,10 +432,9 @@ def _self_cal(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_ite
 
 def phase_only(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_iter=30, amplitude=False, amplitude_cutoff=1.001, phase_cutoff=0.01, inv_epsilon=0.0, return_convergence=False):
     """
-    Function to apply a phase-only (and, optionally, a amplitude) self-
-    calibration to data stored in a readUVData dictionary and a model sky 
-    stored in a lsl.sim.vis.buildSimSky dictionary for the given 
-    polarization and channel(s).
+    Apply a phase-only (and, optionally, amplitude) self-calibration.  See
+    :mod:`lsl.imaging.selfcal` for details on the data, iteration, and
+    keywords.
     
     .. note::
         If the "amplitude" keyword is set to True, a three-element tuple of 
@@ -467,10 +461,9 @@ def phase_only(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_it
 
 def delay_only(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_iter=30, amplitude=False, amplitude_cutoff=1.001, delay_cutoff=0.2, inv_epsilon=0.0, return_convergence=False):
     """
-    Function to apply a delay-only (and, optionally, a amplitude) self-
-    calibration to data stored in a readUVData dictionary and a model sky 
-    stored in a lsl.sim.vis.buildSimSky dictionary for the given 
-    polarization and channel(s).
+    Apply a delay-only (and, optionally, amplitude) self-calibration.  See
+    :mod:`lsl.imaging.selfcal` for details on the data, iteration, and
+    keywords.
     
     .. note::
         If the "amplitude" keyword is set to True, a three-element tuple of 
@@ -478,7 +471,8 @@ def delay_only(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_it
         than the standard two-element tuple.
         
     The delays returned are positive for an antenna whose signal arrives 
-    late, and can be passed to lsl.sim.vis.scale_data to correct the data.
+    late, and can be passed to :func:`lsl.sim.vis.scale_data` to correct
+    the data.
     """
     
     caldDict, gains, delays, phaseOffsets, converged = \
@@ -499,10 +493,9 @@ def delay_only(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_it
 
 def delay_and_phase(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_iter=30, amplitude=False, amplitude_cutoff=1.001, delay_cutoff=0.2, phase_cutoff=0.01, inv_epsilon=0.0,  return_convergence=False):
     """
-    Function to apply a delay and phase offset (and, optionally, a amplitude)
-    self-calibration to data stored in a readUVData dictionary and a model 
-    sky stored in a lsl.sim.vis.buildSimSky dictionary for the given 
-    polarization and channel(s).
+    Apply a delay and phase offset (and, optionally, amplitude)
+    self-calibration.  See :mod:`lsl.imaging.selfcal` for details on the
+    data, iteration, and keywords.
     
     .. note::
         If the "amplitude" keyword is set to True, a four-element tuple of 
@@ -510,7 +503,8 @@ def delay_and_phase(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, m
         is returned rather than the standard three-element tuple.
         
     The delays returned are positive for an antenna whose signal arrives 
-    late, and can be passed to lsl.sim.vis.scale_data to correct the data.
+    late, and can be passed to :func:`lsl.sim.vis.scale_data` to correct
+    the data.
     """
     
     caldDict, gains, delays, phaseOffsets, converged = \
