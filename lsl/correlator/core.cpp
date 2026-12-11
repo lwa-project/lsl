@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdint>
 #include <complex>
+#include <algorithm>
 #include <fftw3.h>
 
 #ifdef _OPENMP
@@ -18,6 +19,11 @@
 
 #include "common.hpp"
 #include "blas.hpp"
+
+#ifndef LSL_CORE_TILE_SIZE
+        #define LSL_CORE_TILE_SIZE 8
+#endif
+
 
 
 /*
@@ -129,16 +135,17 @@ void compute_fengine_real(long nStand,
                           OutType* fdomain,
                           unsigned char* valid) {
     // Setup
-    long ij, i, j, k, l;
+    long t, i, j0, j1, j, k, l;
+    long nTileFFT;
     
     // Create the FFTW plan     
     float *inP, *in;                          
     Complex32 *outP, *out;
-    inP = (float*) fftwf_malloc(sizeof(float) * 2*nChan*nTap);
-    outP = (Complex32*) fftwf_malloc(sizeof(Complex32) * (nChan+1)*nTap);
+    inP = (float*) fftwf_malloc(sizeof(float) * LSL_CORE_TILE_SIZE*2*nChan*nTap);
+    outP = (Complex32*) fftwf_malloc(sizeof(Complex32) * LSL_CORE_TILE_SIZE*(nChan+1)*nTap);
     fftwf_plan p;
     int n[] = {2*nChan,};
-    p = fftwf_plan_many_dft_r2c(1, n, nTap, \
+    p = fftwf_plan_many_dft_r2c(1, n, LSL_CORE_TILE_SIZE*nTap, \
                                 inP, NULL, 1, 2*nChan, \
                                 reinterpret_cast<fftwf_complex*>(outP), NULL, 1, nChan+1, \
                                 FFTW_ESTIMATE);
@@ -147,9 +154,10 @@ void compute_fengine_real(long nStand,
     
     // Data indexing and access
     long secStart;
+    nTileFFT = (nFFT + LSL_CORE_TILE_SIZE - 1) / LSL_CORE_TILE_SIZE;
     
     // Time-domain blanking control
-    typename OutType::value_type cleanFactor;
+    typename OutType::value_type cleanFactor[LSL_CORE_TILE_SIZE];
     
     // Pre-compute the phase rotation and scaling factor
     OutType* rot;
@@ -157,41 +165,45 @@ void compute_fengine_real(long nStand,
     compute_phase_rotator(nStand, nChan, SampleRate, 0, 2*nChan, freq, fifo, frac, rot);
     
     #ifdef _OPENMP
-        #pragma omp parallel default(shared) private(in, out, i, j, k, l, secStart, cleanFactor)
+        #pragma omp parallel default(shared) private(in, out, i, j0, j1, j, k, l, secStart, cleanFactor)
     #endif
     {
-        in = (float*) fftwf_malloc(sizeof(float) * 2*nChan*nTap);
-        out = (Complex32*) fftwf_malloc(sizeof(Complex32) * (nChan+1)*nTap);
+        in = (float*) fftwf_malloc(sizeof(float) * LSL_CORE_TILE_SIZE*2*nChan*nTap);
+        out = (Complex32*) fftwf_malloc(sizeof(Complex32) * LSL_CORE_TILE_SIZE*(nChan+1)*nTap);
         
         #ifdef _OPENMP
-            #pragma omp for schedule(OMP_SCHEDULER)
+            #pragma omp for schedule(static)
         #endif
-        for(ij=0; ij<nStand*nFFT; ij++) {
-            i = ij / nFFT;
-            j = ij % nFFT;
+        for(t=0; t<nStand*nTileFFT; t++) {
+            i = t / nTileFFT;
+            j0 = (t % nTileFFT) * LSL_CORE_TILE_SIZE;
+            j1 = std::min(j0 + LSL_CORE_TILE_SIZE, nFFT);
             
-            cleanFactor = 1.0;
-            secStart = *(fifo + i) + nSamps*i + 2*nChan*j/Overlap;
+            secStart = *(fifo + i) + nSamps*i;
             
-            for(k=0; k<2*nChan*nTap; k+=2) {
-                if( secStart - 2*nChan*(nTap-1) + k < nSamps*i ) {
-                    in[k] = 0.0;
-                } else {
-                    in[k] = (float) *(data + secStart - 2*nChan*(nTap-1) + k);
-                }
-                if( secStart - 2*nChan*(nTap-1) + k + 1 < nSamps*i ) {
-                    in[k+1] = 0.0;
-                } else {
-                    in[k+1] = (float) *(data + secStart - 2*nChan*(nTap-1) + k + 1);
-                }
+            for(j=j0; j<j1; j++) {
+                cleanFactor[j-j0] = 1.0;
                 
-                if( Clip && (fabs(in[k]) >= Clip || abs(in[k+1]) >= Clip) ) {
-                    cleanFactor = 0.0;
-                }
-                
-                if( window != NULL ) {
-                    in[k] *= *(window + k);
-                    in[k+1] *= *(window + k + 1);
+                for(k=0; k<2*nChan*nTap; k+=2) {
+                    if( secStart + 2*nChan*j/Overlap - 2*nChan*(nTap-1) + k < nSamps*i ) {
+                        in[2*nChan*nTap*(j-j0) + k] = 0.0;
+                    } else {
+                        in[2*nChan*nTap*(j-j0) + k] = (float) *(data + secStart + 2*nChan*j/Overlap - 2*nChan*(nTap-1) + k);
+                    }
+                    if( secStart + 2*nChan*j/Overlap - 2*nChan*(nTap-1) + k + 1 < nSamps*i ) {
+                        in[2*nChan*nTap*(j-j0) + k+1] = 0.0;
+                    } else {
+                        in[2*nChan*nTap*(j-j0) + k+1] = (float) *(data + secStart + 2*nChan*j/Overlap - 2*nChan*(nTap-1) + k + 1);
+                    }
+                    
+                    if( Clip && (fabs(in[2*nChan*nTap*(j-j0) + k]) >= Clip || fabs(in[2*nChan*nTap*(j-j0) + k+1]) >= Clip) ) {
+                        cleanFactor[j-j0] = 0.0;
+                    }
+                    
+                    if( window != NULL ) {
+                        in[2*nChan*nTap*(j-j0) + k] *= *(window + k);
+                        in[2*nChan*nTap*(j-j0) + k+1] *= *(window + k + 1);
+                    }
                 }
             }
             
@@ -199,18 +211,24 @@ void compute_fengine_real(long nStand,
                                   in, \
                                   reinterpret_cast<fftwf_complex*>(out));
             
-            for(l=1; l<nTap; l++) { 
-                for(k=0; k<nChan; k++) {
-                    out[k] += out[k+l*(nChan+1)];
+            for(j=j0; j<j1; j++) {
+                for(l=1; l<nTap; l++) {
+                    for(k=0; k<nChan; k++) {
+                        out[(nChan+1)*nTap*(j-j0) + k] += out[(nChan+1)*nTap*(j-j0) + k+l*(nChan+1)];
+                    }
                 }
             }
             
             for(k=0; k<nChan; k++) {
-                *(fdomain + nChan*nFFT*i + nFFT*k + j) = fcm(cleanFactor * out[k],
-                                                             *(rot + nChan*i + k));
+                for(j=j0; j<j1; j++) {
+                    *(fdomain + nChan*nFFT*i + nFFT*k + j) = fcm(cleanFactor[j-j0] * out[(nChan+1)*nTap*(j-j0) + k],
+                                                                 *(rot + nChan*i + k));
+                }
             }
             
-            *(valid + nFFT*i + j) = (unsigned char) cleanFactor;
+            for(j=j0; j<j1; j++) {
+                *(valid + nFFT*i + j) = (unsigned char) cleanFactor[j-j0];
+            }
         }
         
         fftwf_free(in);
@@ -243,14 +261,15 @@ void compute_fengine_complex(long nStand,
                              OutType* fdomain,
                              unsigned char* valid) {
     // Setup
-    long ij, i, j, k, l;
+    long t, i, j0, j1, j, k, l;
+    long nTileFFT;
     
     // Create the FFTW plan
     Complex32 *inP, *in;
-    inP = (Complex32*) fftwf_malloc(sizeof(Complex32) * nChan*nTap);
+    inP = (Complex32*) fftwf_malloc(sizeof(Complex32) * LSL_CORE_TILE_SIZE*nChan*nTap);
     fftwf_plan p;
     int n[] = {nChan,};
-    p = fftwf_plan_many_dft(1, n, nTap, \
+    p = fftwf_plan_many_dft(1, n, LSL_CORE_TILE_SIZE*nTap, \
                           reinterpret_cast<fftwf_complex*>(inP), NULL, 1, nChan, \
                           reinterpret_cast<fftwf_complex*>(inP), NULL, 1, nChan, \
                           FFTW_FORWARD, FFTW_ESTIMATE);
@@ -259,9 +278,10 @@ void compute_fengine_complex(long nStand,
     
     // Data indexing and access
     long secStart;
+    nTileFFT = (nFFT + LSL_CORE_TILE_SIZE - 1) / LSL_CORE_TILE_SIZE;
     
     // Time-domain blanking control
-    typename OutType::value_type cleanFactor;
+    typename OutType::value_type cleanFactor[LSL_CORE_TILE_SIZE];
     
     // Pre-compute the phase rotation and scaling factor
     OutType* rot;
@@ -269,35 +289,38 @@ void compute_fengine_complex(long nStand,
     compute_phase_rotator(nStand, nChan, SampleRate, nChan/2, nChan, freq, fifo, frac, rot);
     
     #ifdef _OPENMP
-        #pragma omp parallel default(shared) private(in, i, j, k, l, secStart, cleanFactor)
+        #pragma omp parallel default(shared) private(in, i, j0, j1, j, k, l, secStart, cleanFactor)
     #endif
     {
-        in = (Complex32*) fftwf_malloc(sizeof(Complex32) * nChan*nTap);
+        in = (Complex32*) fftwf_malloc(sizeof(Complex32) * LSL_CORE_TILE_SIZE*nChan*nTap);
         
         #ifdef _OPENMP
-            #pragma omp for schedule(OMP_SCHEDULER)
+            #pragma omp for schedule(static)
         #endif
-        for(ij=0; ij<nStand*nFFT; ij++) {
-            i = ij / nFFT;
-            j = ij % nFFT;
+        for(t=0; t<nStand*nTileFFT; t++) {
+            i = t / nTileFFT;
+            j0 = (t % nTileFFT) * LSL_CORE_TILE_SIZE;
+            j1 = std::min(j0 + LSL_CORE_TILE_SIZE, nFFT);
             
-            cleanFactor = 1.0;
-            secStart = *(fifo + i) + nSamps*i + nChan*j/Overlap;
-            
-            for(k=0; k<nChan*nTap; k++) {
-                if( secStart - nChan*(nTap-1) + k < nSamps*i ) {
-                    in[k] = 0.0;
-                } else {
-                    in[k] = Complex32(*(data + 2*secStart - 2*nChan*(nTap-1) + 2*k + 0), \
-                                      *(data + 2*secStart - 2*nChan*(nTap-1) + 2*k + 1));
-                }
+            for(j=j0; j<j1; j++) {
+                cleanFactor[j-j0] = 1.0;
+                secStart = *(fifo + i) + nSamps*i + nChan*j/Overlap;
                 
-                if( Clip && abs(in[k]) >= Clip ) {
-                    cleanFactor = 0.0;
-                }
-                
-                if( window != NULL ) {
-                    in[k] *= *(window + k);
+                for(k=0; k<nChan*nTap; k++) {
+                    if( secStart - nChan*(nTap-1) + k < nSamps*i ) {
+                        in[nChan*nTap*(j-j0) + k] = 0.0;
+                    } else {
+                        in[nChan*nTap*(j-j0) + k] = Complex32(*(data + 2*secStart - 2*nChan*(nTap-1) + 2*k + 0), \
+                                                              *(data + 2*secStart - 2*nChan*(nTap-1) + 2*k + 1));
+                    }
+                    
+                    if( Clip && abs(in[nChan*nTap*(j-j0) + k]) >= Clip ) {
+                        cleanFactor[j-j0] = 0.0;
+                    }
+                    
+                    if( window != NULL ) {
+                        in[nChan*nTap*(j-j0) + k] *= *(window + k);
+                    }
                 }
             }
             
@@ -305,22 +328,30 @@ void compute_fengine_complex(long nStand,
                               reinterpret_cast<fftwf_complex*>(in), \
                               reinterpret_cast<fftwf_complex*>(in));
             
-            for(l=1; l<nTap; l++) {
-                for(k=0; k<nChan; k++) {
-                    in[k] += in[k+l*nChan];
+            for(j=j0; j<j1; j++) {
+                for(l=1; l<nTap; l++) {
+                    for(k=0; k<nChan; k++) {
+                        in[nChan*nTap*(j-j0) + k] += in[nChan*nTap*(j-j0) + k+l*nChan];
+                    }
                 }
             }
             
             for(k=0; k<nChan/2; k++) {
-                *(fdomain + nChan*nFFT*i + nFFT*k + j) = fcm(cleanFactor * in[k+nChan/2+nChan%2],
-                                                             *(rot + nChan*i + k));
+                for(j=j0; j<j1; j++) {
+                    *(fdomain + nChan*nFFT*i + nFFT*k + j) = fcm(cleanFactor[j-j0] * in[nChan*nTap*(j-j0) + k+nChan/2+nChan%2],
+                                                                 *(rot + nChan*i + k));
+                }
             }
             for(k=nChan/2; k<nChan; k++) {
-                *(fdomain + nChan*nFFT*i + nFFT*k + j) = fcm(cleanFactor * in[k-nChan/2],
-                                                             *(rot + nChan*i + k));
+                for(j=j0; j<j1; j++) {
+                    *(fdomain + nChan*nFFT*i + nFFT*k + j) = fcm(cleanFactor[j-j0] * in[nChan*nTap*(j-j0) + k-nChan/2],
+                                                                 *(rot + nChan*i + k));
+                }
             }
             
-            *(valid + nFFT*i + j) = (unsigned char) cleanFactor;
+            for(j=j0; j<j1; j++) {
+                *(valid + nFFT*i + j) = (unsigned char) cleanFactor[j-j0];
+            }
         }
         
         fftwf_free(in);
