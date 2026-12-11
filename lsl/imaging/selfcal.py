@@ -55,7 +55,7 @@ from lsl.misc import telemetry
 telemetry.track_module()
 
 
-__version__ = '0.3'
+__version__ = '0.4'
 __all__ = ['phase_only', 'delay_only', 'delay_and_phase', 'DelayStatus', 'check_delays']
 
 
