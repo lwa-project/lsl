@@ -807,8 +807,8 @@ class FXStokes_tests(unittest.TestCase):
                     
                     cps2[0,blc,:] += f1X*f2X.conj() + f1Y*f2Y.conj()
                     cps2[1,blc,:] += f1X*f2X.conj() - f1Y*f2Y.conj()
-                    cps2[2,blc,:] += f1X*f2Y.conj() + f1X.conj()*f2Y
-                    cps2[3,blc,:] += (f1X*f2Y.conj() - f1X.conj()*f2Y)/1j
+                    cps2[2,blc,:] += f1X*f2Y.conj() + f1Y*f2X.conj()
+                    cps2[3,blc,:] += (f1X*f2Y.conj() - f1Y*f2X.conj())/1j
                 blc += 1
         cps2 /= (2*LFFT * nFFT)
         lsl.testing.assert_allclose(cps, cps2)
@@ -850,8 +850,8 @@ class FXStokes_tests(unittest.TestCase):
                     
                     cps2[0,blc,:] += f1X*f2X.conj() + f1Y*f2Y.conj()
                     cps2[1,blc,:] += f1X*f2X.conj() - f1Y*f2Y.conj()
-                    cps2[2,blc,:] += f1X*f2Y.conj() + f1X.conj()*f2Y
-                    cps2[3,blc,:] += (f1X*f2Y.conj() - f1X.conj()*f2Y)/1j
+                    cps2[2,blc,:] += f1X*f2Y.conj() + f1Y*f2X.conj()
+                    cps2[3,blc,:] += (f1X*f2Y.conj() - f1Y*f2X.conj())/1j
                 blc += 1
         cps2 /= (LFFT * nFFT)
         lsl.testing.assert_allclose(cps, cps2)
@@ -950,8 +950,8 @@ class FXStokes_tests(unittest.TestCase):
                     
                         cps2[0,blc,:] += f1X*f2X.conj() + f1Y*f2Y.conj()
                         cps2[1,blc,:] += f1X*f2X.conj() - f1Y*f2Y.conj()
-                        cps2[2,blc,:] += f1X*f2Y.conj() + f1X.conj()*f2Y
-                        cps2[3,blc,:] += (f1X*f2Y.conj() - f1X.conj()*f2Y)/1j
+                        cps2[2,blc,:] += f1X*f2Y.conj() + f1Y*f2X.conj()
+                        cps2[3,blc,:] += (f1X*f2Y.conj() - f1Y*f2X.conj())/1j
                     blc += 1
             cps2 /= (2*LFFT * nFFT)
             lsl.testing.assert_allclose(cps, cps2)
@@ -991,8 +991,8 @@ class FXStokes_tests(unittest.TestCase):
                     
                     cps2[0,blc,:] += f1X*f2X.conj() + f1Y*f2Y.conj()
                     cps2[1,blc,:] += f1X*f2X.conj() - f1Y*f2Y.conj()
-                    cps2[2,blc,:] += f1X*f2Y.conj() + f1X.conj()*f2Y
-                    cps2[3,blc,:] += (f1X*f2Y.conj() - f1X.conj()*f2Y)/1j
+                    cps2[2,blc,:] += f1X*f2Y.conj() + f1Y*f2X.conj()
+                    cps2[3,blc,:] += (f1X*f2Y.conj() - f1Y*f2X.conj())/1j
                 blc += 1
         cps2 /= (LFFT * nFFT)
         lsl.testing.assert_allclose(cps, cps2)
@@ -1058,8 +1058,8 @@ class FXStokes_tests(unittest.TestCase):
             cps2 = np.zeros((4,LFFT), dtype=cps.dtype)
             cps2[0,:] = (f1X*f2X.conj() + f1Y*f2Y.conj()).sum(axis=0)
             cps2[1,:] = (f1X*f2X.conj() - f1Y*f2Y.conj()).sum(axis=0)
-            cps2[2,:] = (f1X*f2Y.conj() + f1X.conj()*f2Y).sum(axis=0)
-            cps2[3,:] = ((f1X*f2Y.conj() - f1X.conj()*f2Y)/1j).sum(axis=0)
+            cps2[2,:] = (f1X*f2Y.conj() + f1Y*f2X.conj()).sum(axis=0)
+            cps2[3,:] = ((f1X*f2Y.conj() - f1Y*f2X.conj())/1j).sum(axis=0)
             cps2 /= (LFFT*nFFT)
             lsl.testing.assert_allclose(cps[:,bl,:], cps2, rtol=1e-4)
         
@@ -1228,8 +1228,8 @@ class XStokes_tests(unittest.TestCase):
                     
                     cps2[0,blc,:] += f1X*f2X.conj() + f1Y*f2Y.conj()
                     cps2[1,blc,:] += f1X*f2X.conj() - f1Y*f2Y.conj()
-                    cps2[2,blc,:] += f1X*f2Y.conj() + f1X.conj()*f2Y
-                    cps2[3,blc,:] += (f1X*f2Y.conj() - f1X.conj()*f2Y)/1j
+                    cps2[2,blc,:] += f1X*f2Y.conj() + f1Y*f2X.conj()
+                    cps2[3,blc,:] += (f1X*f2Y.conj() - f1Y*f2X.conj())/1j
                 blc += 1
         cps2 /= nFFT
         lsl.testing.assert_allclose(cps, cps2)

@@ -789,7 +789,7 @@ void compute_xengine_three(long nStand,
                 
                 // U
                 tempVis1 = *(gramXY + s1*nStand + s2);
-                tempVis2 = conj(tempVis1);
+                tempVis2 = conj(*(gramXY + s2*nStand + s1));
                 *(dataA + 2*nBL*nChan + bl*nChan + c) = OutType((tempVis1 + tempVis2) / (WorkReal) *(nActVis + bl));
                 
                 // V
@@ -869,7 +869,7 @@ void compute_xengine_three(long nStand,
                 
                 // U
                 blas_dotc_sub(nFFT, (dataY + mapper[2*bl+1]*nChan*nFFT + c*nFFT), 1, (dataX + mapper[2*bl]*nChan*nFFT + c*nFFT), 1, &tempVis1);
-                blas_dotc_sub(nFFT, (dataX + mapper[2*bl]*nChan*nFFT + c*nFFT), 1, (dataY + mapper[2*bl+1]*nChan*nFFT + c*nFFT), 1, &tempVis2);
+                blas_dotc_sub(nFFT, (dataX + mapper[2*bl+1]*nChan*nFFT + c*nFFT), 1, (dataY + mapper[2*bl]*nChan*nFFT + c*nFFT), 1, &tempVis2);
                 *(dataA + 2*nBL*nChan + bl*nChan + c) = (tempVis1 + tempVis2) / (float) nActVis;
                 
                 // V
