@@ -665,7 +665,7 @@ class FXMaster_tests(unittest.TestCase):
         antennas = station.antennas
         
         blList, freq, cps = fx.FXMaster(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
-                                        return_baselines=True)
+                                        gain_correct=False, return_baselines=True)
         blList, freq, cpsGC = fx.FXMaster(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
                                           gain_correct=True, return_baselines=True)
         
@@ -1008,7 +1008,7 @@ class FXStokes_tests(unittest.TestCase):
         antennas = station.antennas
         
         blList, freq, cps = fx.FXStokes(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
-                                        return_baselines=True)
+                                        gain_correct=False, return_baselines=True)
         blList, freq, cpsGC = fx.FXStokes(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
                                           gain_correct=True, return_baselines=True)
         
@@ -1089,8 +1089,7 @@ class XMaster_tests(unittest.TestCase):
         warnings.simplefilter('ignore')
         np.random.seed(1234)
         
-    def run_xengine_test_complex(self, dtype, nchan=256, gain_correct=False,
-                                       return_baselines=False, phase_center='z'):
+    def run_xengine_test_complex(self, dtype, nchan=256, return_baselines=False, phase_center='z'):
         _, fakeData_np = _make_complex_data((self.nAnt,1024), scale=16, offset=3+3j, dtype=dtype)
         nFFT = 1024 // nchan
         
@@ -1112,7 +1111,6 @@ class XMaster_tests(unittest.TestCase):
                 signalsF[i,:,j] = np.fft.fftshift( np.fft.fft(fakeData_np[i,j*nchan:(j+1)*nchan]) )
                 
         cps = fx.XMaster(freq, signalsF, antennas[:self.nAnt],
-                         gain_correct=gain_correct,
                          return_baselines=return_baselines)
         if return_baselines:
             baselines, cps = cps
@@ -1162,7 +1160,7 @@ class XMaster_tests(unittest.TestCase):
             for j in range(nFFT):
                 signalsF[i,:,j] = np.fft.fftshift( np.fft.fft(fakeData_np[i,j*nchan:(j+1)*nchan]) )
                 
-        blList, cps = fx.XMaster(freq, signalsF, antennas[:self.nAnt], return_baselines=True)
+        blList, cps = fx.XMaster(freq, signalsF, antennas[:self.nAnt], gain_correct=False, return_baselines=True)
         blList, cpsGC = fx.XMaster(freq, signalsF, antennas[:self.nAnt], gain_correct=True, return_baselines=True)
         
         # Every baseline should be divided by the cable gains of its two antennas
@@ -1188,8 +1186,7 @@ class XStokes_tests(unittest.TestCase):
         warnings.simplefilter('ignore')
         np.random.seed(1234)
         
-    def run_xengine_test_complex(self, dtype, nchan=256, gain_correct=False,
-                                       return_baselines=False, phase_center='z'):
+    def run_xengine_test_complex(self, dtype, nchan=256, return_baselines=False, phase_center='z'):
         _, fakeData_np = _make_complex_data((self.nAnt,1024), scale=16, offset=3+3j, dtype=dtype)
         nFFT = 1024 // nchan
         
@@ -1211,7 +1208,6 @@ class XStokes_tests(unittest.TestCase):
                 signalsF[i,:,j] = np.fft.fftshift( np.fft.fft(fakeData_np[i,j*nchan:(j+1)*nchan]) )
                 
         cps = fx.XStokes(freq, signalsF, antennas[:self.nAnt],
-                         gain_correct=gain_correct,
                          return_baselines=return_baselines)
         if return_baselines:
             baselines, cps = cps
@@ -1262,7 +1258,7 @@ class XStokes_tests(unittest.TestCase):
             for j in range(nFFT):
                 signalsF[i,:,j] = np.fft.fftshift( np.fft.fft(fakeData_np[i,j*nchan:(j+1)*nchan]) )
                 
-        blList, cps = fx.XStokes(freq, signalsF, antennas[:self.nAnt], return_baselines=True)
+        blList, cps = fx.XStokes(freq, signalsF, antennas[:self.nAnt], gain_correct=False, return_baselines=True)
         blList, cpsGC = fx.XStokes(freq, signalsF, antennas[:self.nAnt], gain_correct=True, return_baselines=True)
         
         # Every baseline should be divided by the cable gains of its two antennas

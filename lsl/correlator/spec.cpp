@@ -11,11 +11,6 @@
     #ifndef OMP_SCHEDULER
     #define OMP_SCHEDULER dynamic
 	#endif
-#else
-    // Stand-ins for a non-OpenMP build
-    inline int omp_get_max_threads() { return 1; }
-    inline int omp_get_num_threads() { return 1; }
-    inline int omp_get_thread_num() { return 0; }
 #endif
 
 #include "numpy/arrayobject.h"
@@ -71,22 +66,22 @@ void compute_spec_real(long nStand,
     // Time-domain blanking control
     double cleanFactor;
     long *nActFFT, *tAct, *tActAll;
-    OutType *tpsd, *tpsdAll;
+    OutType *tPSD, *tPSDAll;
     int nUsed;
     
     nActFFT = (long*) calloc(nStand, sizeof(long));
-    tpsdAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*nStand*nChan);
+    tPSDAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*nStand*nChan);
     tActAll = (long*) aligned64_malloc(sizeof(long) * omp_get_max_threads()*nStand);
     nUsed = 1;
     
     #ifdef _OPENMP
-        #pragma omp parallel default(shared) private(in, out, ij, i, j, k, l, secStart, cleanFactor, tpsd, tAct)
+        #pragma omp parallel default(shared) private(in, out, ij, i, j, k, l, secStart, cleanFactor, tPSD, tAct)
     #endif
     {
         in = (float*) fftwf_malloc(sizeof(float) * 2*nChan*nTap);
         out = (Complex32*) fftwf_malloc(sizeof(Complex32) * (nChan+1)*nTap);
-        tpsd = tpsdAll + omp_get_thread_num()*nStand*nChan;
-        memset(tpsd, 0, sizeof(OutType) * nStand*nChan);
+        tPSD = tPSDAll + omp_get_thread_num()*nStand*nChan;
+        memset(tPSD, 0, sizeof(OutType) * nStand*nChan);
         tAct = tActAll + omp_get_thread_num()*nStand;
         memset(tAct, 0, sizeof(long) * nStand);
         
@@ -138,7 +133,7 @@ void compute_spec_real(long nStand,
             }
             
             for(k=0; k<nChan; k++) {
-                *(tpsd + nChan*i + k) += cleanFactor*abs2(out[k]);
+                *(tPSD + nChan*i + k) += cleanFactor*abs2(out[k]);
             }
             
             *(tAct + i) += (long) cleanFactor;
@@ -150,7 +145,7 @@ void compute_spec_real(long nStand,
         #endif
         for(k=0; k<nStand*nChan; k++) {
             for(l=0; l<nUsed; l++) {
-                *(psd + k) += *(tpsdAll + l*nStand*nChan + k);
+                *(psd + k) += *(tPSDAll + l*nStand*nChan + k);
             }
         }
         
@@ -164,7 +159,7 @@ void compute_spec_real(long nStand,
             *(nActFFT + i) += *(tActAll + l*nStand + i);
         }
     }
-    aligned64_free(tpsdAll);
+    aligned64_free(tPSDAll);
     aligned64_free(tActAll);
     
     for(i=0; i<nStand; i++) {
@@ -212,22 +207,22 @@ void compute_spec_complex(long nStand,
     // Time-domain blanking control
     double cleanFactor;
     long *nActFFT, *tAct, *tActAll;
-    OutType *tpsd, *tpsdAll;
+    OutType *tPSD, *tPSDAll;
     int nUsed;
     double* temp2;
     
     nActFFT = (long*) calloc(nStand, sizeof(long));
-    tpsdAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*nStand*nChan);
+    tPSDAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*nStand*nChan);
     tActAll = (long*) aligned64_malloc(sizeof(long) * omp_get_max_threads()*nStand);
     nUsed = 1;
     
     #ifdef _OPENMP
-        #pragma omp parallel default(shared) private(in, ij, i, j, k, l, secStart, cleanFactor, tpsd, tAct)
+        #pragma omp parallel default(shared) private(in, ij, i, j, k, l, secStart, cleanFactor, tPSD, tAct)
     #endif
     {
         in = (Complex32*) fftwf_malloc(sizeof(Complex32) * nChan*nTap);
-        tpsd = tpsdAll + omp_get_thread_num()*nStand*nChan;
-        memset(tpsd, 0, sizeof(OutType) * nStand*nChan);
+        tPSD = tPSDAll + omp_get_thread_num()*nStand*nChan;
+        memset(tPSD, 0, sizeof(OutType) * nStand*nChan);
         tAct = tActAll + omp_get_thread_num()*nStand;
         memset(tAct, 0, sizeof(long) * nStand);
         
@@ -274,7 +269,7 @@ void compute_spec_complex(long nStand,
             }
             
             for(k=0; k<nChan; k++) {
-                *(tpsd + nChan*i + k) += cleanFactor*abs2(in[k]);
+                *(tPSD + nChan*i + k) += cleanFactor*abs2(in[k]);
             }
             
             *(tAct + i) += (long) cleanFactor;
@@ -286,7 +281,7 @@ void compute_spec_complex(long nStand,
         #endif
         for(k=0; k<nStand*nChan; k++) {
             for(l=0; l<nUsed; l++) {
-                *(psd + k) += *(tpsdAll + l*nStand*nChan + k);
+                *(psd + k) += *(tPSDAll + l*nStand*nChan + k);
             }
         }
         
@@ -299,7 +294,7 @@ void compute_spec_complex(long nStand,
             *(nActFFT + i) += *(tActAll + l*nStand + i);
         }
     }
-    aligned64_free(tpsdAll);
+    aligned64_free(tPSDAll);
     aligned64_free(tActAll);
     
     temp2 = (double*) aligned64_malloc(sizeof(double) * (nChan/2+nChan%2));

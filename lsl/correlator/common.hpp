@@ -9,6 +9,17 @@
 #include "numpy/npy_math.h"
 
 /*
+ Stand-ins for the OpenMP runtime functions in a non-OpenMP build
+*/
+
+#ifndef _OPENMP
+inline int omp_get_max_threads() { return 1; }
+inline int omp_get_num_threads() { return 1; }
+inline int omp_get_thread_num() { return 0; }
+#endif
+
+
+/*
  64-byte aligned memory allocator/deallocator
 */
 

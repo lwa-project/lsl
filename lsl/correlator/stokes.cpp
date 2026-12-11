@@ -11,11 +11,6 @@
     #ifndef OMP_SCHEDULER
     #define OMP_SCHEDULER dynamic
     #endif
-#else
-    // Stand-ins for a non-OpenMP build
-    inline int omp_get_max_threads() { return 1; }
-    inline int omp_get_num_threads() { return 1; }
-    inline int omp_get_thread_num() { return 0; }
 #endif
 
 #include "numpy/arrayobject.h"
@@ -72,24 +67,24 @@ void compute_stokes_real(long nStand,
     // Time-domain blanking control
     double cleanFactor;
     long *nActFFT, *tAct, *tActAll;
-    OutType *tpsd, *tpsdAll;
+    OutType *tPSD, *tPSDAll;
     int nUsed;
     
     nActFFT = (long*) calloc(nStand, sizeof(long));
-    tpsdAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*4*nStand*nChan);
+    tPSDAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*4*nStand*nChan);
     tActAll = (long*) aligned64_malloc(sizeof(long) * omp_get_max_threads()*nStand);
     nUsed = 1;
     
     #ifdef _OPENMP
-        #pragma omp parallel default(shared) private(inX, inY, outX, outY, ij, i, j, k, l, secStart, cleanFactor, tpsd, tAct)
+        #pragma omp parallel default(shared) private(inX, inY, outX, outY, ij, i, j, k, l, secStart, cleanFactor, tPSD, tAct)
     #endif
     {
         inX = (float*) fftwf_malloc(sizeof(float) * 2*nChan*nTap);
         inY = (float*) fftwf_malloc(sizeof(float) * 2*nChan*nTap);
         outX = (Complex32*) fftwf_malloc(sizeof(Complex32) * (nChan+1)*nTap);
         outY = (Complex32*) fftwf_malloc(sizeof(Complex32) * (nChan+1)*nTap);
-        tpsd = tpsdAll + omp_get_thread_num()*4*nStand*nChan;
-        memset(tpsd, 0, sizeof(OutType) * 4*nStand*nChan);
+        tPSD = tPSDAll + omp_get_thread_num()*4*nStand*nChan;
+        memset(tPSD, 0, sizeof(OutType) * 4*nStand*nChan);
         tAct = tActAll + omp_get_thread_num()*nStand;
         memset(tAct, 0, sizeof(long) * nStand);
         
@@ -153,20 +148,20 @@ void compute_stokes_real(long nStand,
             
             for(k=0; k<nChan; k++) {
                 // I
-                *(tpsd + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outX[k]);
-                *(tpsd + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outY[k]);
+                *(tPSD + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outX[k]);
+                *(tPSD + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outY[k]);
                 
                 // Q
-                *(tpsd + 1*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outX[k]);
-                *(tpsd + 1*nChan*nStand + nChan*i + k) -= cleanFactor*abs2(outY[k]);
+                *(tPSD + 1*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outX[k]);
+                *(tPSD + 1*nChan*nStand + nChan*i + k) -= cleanFactor*abs2(outY[k]);
                 
                 // U
-                *(tpsd + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*outX[k].real()*outY[k].real();
-                *(tpsd + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*outX[k].imag()*outY[k].imag();
+                *(tPSD + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*outX[k].real()*outY[k].real();
+                *(tPSD + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*outX[k].imag()*outY[k].imag();
                 
                 // V
-                *(tpsd + 3*nChan*nStand + nChan*i + k) +=2*cleanFactor*outX[k].imag()*outY[k].real();
-                *(tpsd + 3*nChan*nStand + nChan*i + k) -=2*cleanFactor*outX[k].real()*outY[k].imag();
+                *(tPSD + 3*nChan*nStand + nChan*i + k) +=2*cleanFactor*outX[k].imag()*outY[k].real();
+                *(tPSD + 3*nChan*nStand + nChan*i + k) -=2*cleanFactor*outX[k].real()*outY[k].imag();
             }
             
             *(tAct + i) += (long) cleanFactor;
@@ -178,7 +173,7 @@ void compute_stokes_real(long nStand,
         #endif
         for(k=0; k<4*nStand*nChan; k++) {
             for(l=0; l<nUsed; l++) {
-                *(psd + k) += *(tpsdAll + l*4*nStand*nChan + k);
+                *(psd + k) += *(tPSDAll + l*4*nStand*nChan + k);
             }
         }
         
@@ -194,7 +189,7 @@ void compute_stokes_real(long nStand,
             *(nActFFT + i) += *(tActAll + l*nStand + i);
         }
     }
-    aligned64_free(tpsdAll);
+    aligned64_free(tPSDAll);
     aligned64_free(tActAll);
     
     for(i=0; i<nStand; i++) {
@@ -246,23 +241,23 @@ void compute_stokes_complex(long nStand,
     // Time-domain blanking control
     double cleanFactor;
     long *nActFFT, *tAct, *tActAll;
-    OutType *tpsd, *tpsdAll;
+    OutType *tPSD, *tPSDAll;
     int nUsed;
     double* temp2;
     
     nActFFT = (long*) calloc(nStand, sizeof(long));
-    tpsdAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*4*nStand*nChan);
+    tPSDAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*4*nStand*nChan);
     tActAll = (long*) aligned64_malloc(sizeof(long) * omp_get_max_threads()*nStand);
     nUsed = 1;
     
     #ifdef _OPENMP
-        #pragma omp parallel default(shared) private(inX, inY, ij, i, j, k, l, secStart, cleanFactor, tpsd, tAct)
+        #pragma omp parallel default(shared) private(inX, inY, ij, i, j, k, l, secStart, cleanFactor, tPSD, tAct)
     #endif
     {
         inX = (Complex32*) fftwf_malloc(sizeof(Complex32) * nChan*nTap);
         inY = (Complex32*) fftwf_malloc(sizeof(Complex32) * nChan*nTap);
-        tpsd = tpsdAll + omp_get_thread_num()*4*nStand*nChan;
-        memset(tpsd, 0, sizeof(OutType) * 4*nStand*nChan);
+        tPSD = tPSDAll + omp_get_thread_num()*4*nStand*nChan;
+        memset(tPSD, 0, sizeof(OutType) * 4*nStand*nChan);
         tAct = tActAll + omp_get_thread_num()*nStand;
         memset(tAct, 0, sizeof(long) * nStand);
         
@@ -318,20 +313,20 @@ void compute_stokes_complex(long nStand,
             
             for(k=0; k<nChan; k++) {
                 // I
-                *(tpsd + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inX[k]);
-                *(tpsd + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inY[k]);
+                *(tPSD + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inX[k]);
+                *(tPSD + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inY[k]);
                 
                 // Q
-                *(tpsd + 1*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inX[k]);
-                *(tpsd + 1*nChan*nStand + nChan*i + k) -= cleanFactor*abs2(inY[k]);
+                *(tPSD + 1*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inX[k]);
+                *(tPSD + 1*nChan*nStand + nChan*i + k) -= cleanFactor*abs2(inY[k]);
                 
                 // U
-                *(tpsd + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*inX[k].real()*inY[k].real();
-                *(tpsd + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*inX[k].imag()*inY[k].imag();
+                *(tPSD + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*inX[k].real()*inY[k].real();
+                *(tPSD + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*inX[k].imag()*inY[k].imag();
                 
                 // V
-                *(tpsd + 3*nChan*nStand + nChan*i + k) +=2*cleanFactor*inX[k].imag()*inY[k].real();
-                *(tpsd + 3*nChan*nStand + nChan*i + k) -=2*cleanFactor*inX[k].real()*inY[k].imag();
+                *(tPSD + 3*nChan*nStand + nChan*i + k) +=2*cleanFactor*inX[k].imag()*inY[k].real();
+                *(tPSD + 3*nChan*nStand + nChan*i + k) -=2*cleanFactor*inX[k].real()*inY[k].imag();
             }
             
             *(tAct + i) += (long) cleanFactor;
@@ -343,7 +338,7 @@ void compute_stokes_complex(long nStand,
         #endif
         for(k=0; k<4*nStand*nChan; k++) {
             for(l=0; l<nUsed; l++) {
-                *(psd + k) += *(tpsdAll + l*4*nStand*nChan + k);
+                *(psd + k) += *(tPSDAll + l*4*nStand*nChan + k);
             }
         }
         
@@ -357,7 +352,7 @@ void compute_stokes_complex(long nStand,
             *(nActFFT + i) += *(tActAll + l*nStand + i);
         }
     }
-    aligned64_free(tpsdAll);
+    aligned64_free(tPSDAll);
     aligned64_free(tActAll);
     
     temp2 = (double*) aligned64_malloc(sizeof(double) * (nChan/2+nChan%2));
