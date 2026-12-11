@@ -440,6 +440,11 @@ def phase_only(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_it
         If the "amplitude" keyword is set to True, a three-element tuple of 
         self-cal'd data, gain coefficients, and phase offsets is returned 
         rather than the standard two-element tuple.
+    
+    .. note::
+        If the "return_convergence" keyword is set to True, a boolean of
+        whether or not the solution converged is appended to the returned
+        tuple.
     """
     
     caldDict, gains, delays, phaseOffsets, converged = \
@@ -469,6 +474,11 @@ def delay_only(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, max_it
         If the "amplitude" keyword is set to True, a three-element tuple of 
         self-cal'd data, gain coefficients, and delays in ns is returned rather 
         than the standard two-element tuple.
+    
+    .. note::
+        If the "return_convergence" keyword is set to True, a boolean of
+        whether or not the solution converged is appended to the returned
+        tuple.
         
     The delays returned are positive for an antenna whose signal arrives 
     late, and can be passed to :func:`lsl.sim.vis.scale_data` to correct
@@ -501,6 +511,11 @@ def delay_and_phase(aa, dataSet, simSet, chan, pol, ref_ant=0, loop_gain=0.75, m
         If the "amplitude" keyword is set to True, a four-element tuple of 
         self-cal'd data, gain coefficients, delays in ns, and phase offsets 
         is returned rather than the standard three-element tuple.
+    
+    .. note::
+        If the "return_convergence" keyword is set to True, a boolean of
+        whether or not the solution converged is appended to the returned
+        tuple.
         
     The delays returned are positive for an antenna whose signal arrives 
     late, and can be passed to :func:`lsl.sim.vis.scale_data` to correct
