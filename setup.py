@@ -211,6 +211,70 @@ def get_fftw():
     return outCFLAGS, outLIBS
 
 
+def get_openblas(prefix=None):
+    """Use pkg-config (if installed) to figure out the C flags and linker flags
+    needed to compile a C program with OpenBLAS and then verify that they work.
+    If OpenBLAS cannot be found or does not work, empty lists are returned and
+    the X engines fall back to their built-in loops."""
+    
+    if prefix is not None:
+        outCFLAGS = [f"-I{prefix}/include",]
+        outLIBS = [f"-L{prefix}/lib", '-lopenblas']
+    else:
+        try:
+            subprocess.check_call(['pkg-config', 'openblas', '--exists'])
+            
+            p = subprocess.Popen(['pkg-config', 'openblas', '--cflags'], stdout=subprocess.PIPE)
+            outCFLAGS = p.communicate()[0].decode()
+            outCFLAGS = outCFLAGS.rstrip().split()
+            
+            p = subprocess.Popen(['pkg-config', 'openblas', '--libs'], stdout=subprocess.PIPE)
+            outLIBS = p.communicate()[0].decode()
+            outLIBS = outLIBS.rstrip().split()
+            
+        except (OSError, subprocess.CalledProcessError):
+            print("WARNING:  OpenBLAS cannot be found, using the built-in X engines")
+            return [], []
+            
+    d = Distribution()
+    b = d.get_command_obj('build_ext')
+    b.finalize_options()
+    b.extensions = [Extension('test', ['test.c'])]
+    b.build_extensions = lambda: None
+    b.run()
+    cc = b.compiler
+    
+    curdir = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        os.chdir(tmpdir)
+        
+        with open('test.c', 'w') as fh:
+            fh.write(r"""#include <cblas.h>
+#include <stdio.h>
+int main(void) {
+float a[4] = {1, 2, 3, 4}, c[4] = {0, 0, 0, 0}, one[2] = {1, 0}, zero[2] = {0, 0};
+cblas_cgemm(CblasRowMajor, CblasNoTrans, CblasConjTrans, 1, 1, 2, one, a, 2, a, 2, zero, c, 1);
+printf("%s with %d threads: %.1f\n", openblas_get_config(), openblas_get_num_threads(), c[0]);
+return 0;
+}
+""")
+            
+        try:
+            cc.compile(['test.c'], extra_postargs=outCFLAGS)
+            cc.link_executable(['test.o'], 'test', extra_postargs=outLIBS)
+            print(f"Found OpenBLAS, {subprocess.check_output(['./test']).decode().strip()}")
+            outCFLAGS = outCFLAGS + ['-DLSL_HAVE_OPENBLAS',]
+        except Exception as e:
+            print("WARNING:  OpenBLAS does not appear to be usable, using the built-in X engines")
+            print(f"WARNING: {str(e)}")
+            outCFLAGS = []
+            outLIBS = []
+            
+        os.chdir(curdir)
+        
+    return outCFLAGS, outLIBS
+
+
 def write_version_info():
     """Write the version info to a module in LSL."""
     
@@ -268,13 +332,15 @@ short_version = '{shortVersion}'
 class lsl_build(build):
     user_options = build.user_options \
                    + [('with-gsl=', None, 'Installation path for GSL'),] \
-                   + [('with-fftw=', None, 'Installation path for single precision FFTW3'),]
+                   + [('with-fftw=', None, 'Installation path for single precision FFTW3'),] \
+                   + [('with-openblas=', None, 'Installation path for OpenBLAS, or "no" to disable'),]
                    
     
     def initialize_options(self, *args, **kwargs):
         build.initialize_options(self, *args, **kwargs)
         self.with_gsl = None
         self.with_fftw = None
+        self.with_openblas = None
         
     def finalize_options(self, *args, **kwargs):
         build.finalize_options(self, *args, **kwargs)
@@ -294,17 +360,25 @@ class lsl_build(build):
                 self.with_fftw = os.getenv('WITH_FFTW')
             if self.with_fftw is not None:
                 beco.with_fftw = self.with_fftw
+                
+            ## Grab the OpenBLAS flags
+            if os.getenv('WITH_OPENBLAS', None) is not None:
+                self.with_openblas = os.getenv('WITH_OPENBLAS')
+            if self.with_openblas is not None:
+                beco.with_openblas = self.with_openblas
 
 
 class lsl_build_ext(build_ext):
     user_options = build_ext.user_options \
                    + [('with-gls=', None, 'Installation path for GSL'),] \
-                   + [('with-fftw=', None, 'Installation path for single precision FFTW3'),]
+                   + [('with-fftw=', None, 'Installation path for single precision FFTW3'),] \
+                   + [('with-openblas=', None, 'Installation path for OpenBLAS, or "no" to disable'),]
     
     def initialize_options(self, *args, **kwargs):
         build_ext.initialize_options(self, *args, **kwargs)
         self.with_gsl = None
         self.with_fftw = None
+        self.with_openblas = None
         
     def finalize_options(self, *args, **kwargs):
         build_ext.finalize_options(self, *args, **kwargs)
@@ -331,11 +405,24 @@ class lsl_build_ext(build_ext):
         else:
             fftwFlags, fftwLibs = get_fftw()
             
+        ## Grab the OpenBLAS flags
+        if os.getenv('WITH_OPENBLAS', None) is not None:
+            self.with_openblas = os.getenv('WITH_OPENBLAS')
+        if self.with_openblas in ('no', 'No', 'NO', '0', 'false', 'False'):
+            openblasFlags, openblasLibs = [], []
+        else:
+            openblasFlags, openblasLibs = get_openblas(prefix=self.with_openblas)
+            
+        ## If we have OpenBLAS, use it for GSL's CBLAS too and make sure it
+        ## comes first so that its cblas_* symbols are the ones that get used
+        if len(openblasLibs) > 0:
+            gslLibs = [lf for lf in gslLibs if lf != '-lgslcblas']
+            
         ## Update the extensions with the additional compilier/linker flags
         cflags, ldflags = [], []
-        for cf in (openmpFlags, gslFlags, fftwFlags):
+        for cf in (openmpFlags, openblasFlags, gslFlags, fftwFlags):
             cflags.extend(cf)
-        for lf in (openmpLibs, gslLibs, fftwLibs):
+        for lf in (openmpLibs, openblasLibs, gslLibs, fftwLibs):
             ldflags.extend( lf )
         for ext in self.extensions:
             ext.extra_compile_args = ext.extra_compile_args.copy()

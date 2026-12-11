@@ -776,6 +776,225 @@ Cross-Multiplication And Accumulation Function ("X Engines")
     1. XEngine2 - XMAC two collections of signals
 */
 
+#ifdef LSL_HAVE_OPENBLAS
+
+/*
+  BLAS-backed X engines.  For each channel c the data for all stands form an
+  nStand x nFFT matrix D_c so that the visibilities for that channel are the
+  matrix product D1_c . D2_c^H, i.e., element [s1][s2] is
+    sum_f data1[s1][c][f] * conj(data2[s2][c][f]).
+  Baseline bl = (s1, s2) with s1 <= s2 is then pulled from row s1, column s2.
+*/
+
+template<typename InType, typename OutType>
+void compute_xengine_two(long nStand,
+                         long nChan,
+                         long nFFT,
+                         long nBL,
+                         InType const* data1,
+                         InType const* data2,
+                         unsigned char const* valid1,
+                         unsigned char const* valid2,
+                         OutType* dataA) {
+    // Setup
+    Py_BEGIN_ALLOW_THREADS
+    
+    typedef typename blas_work_type<InType>::type WorkType;
+    typedef typename WorkType::value_type WorkReal;
+    constexpr bool unpack = std::is_same<InType, int8_t>::value;
+    
+    // If both inputs are the same only the upper triangle is needed
+    bool same = (data1 == data2);
+    
+    // Mapper for baseline number to stand 1, stand 2
+    long s1, s2, *mapper;
+    long k = 0;
+    mapper = (long*) aligned64_malloc(nBL*2 * sizeof(long));
+    for(s1=0; s1<nStand; s1++) {
+        for(s2=s1; s2<nStand; s2++) {
+            mapper[2*k] = s1;
+            mapper[2*k+1] = s2;
+            k++;
+        }
+    }
+    
+    // Time-domain blanking control
+    long bl, c, f;
+    long *nActVis;
+    nActVis = (long*) aligned64_malloc(nBL * sizeof(long));
+    
+    #ifdef _OPENMP
+        #pragma omp parallel for schedule(static) private(f)
+    #endif
+    for(bl=0; bl<nBL; bl++) {
+        *(nActVis + bl) = 0;
+        for(f=0; f<nFFT; f++) {
+            *(nActVis + bl) += (long) (*(valid1 + mapper[2*bl]*nFFT + f) & *(valid2 + mapper[2*bl+1]*nFFT + f));
+        }
+    }
+    
+    // Cross-multiplication and accumulation
+    int nBlasThreads = blas_threads_begin();
+    
+    #ifdef _OPENMP
+        #pragma omp parallel default(shared) private(bl, c)
+    #endif
+    {
+        int ld1, ld2;
+        WorkType const *rows1, *rows2;
+        WorkType *gram, *buffer1 = NULL, *buffer2 = NULL;
+        gram = (WorkType*) aligned64_malloc(nStand*nStand * sizeof(WorkType));
+        if( unpack ) {
+            buffer1 = (WorkType*) aligned64_malloc(nStand*nFFT * sizeof(WorkType));
+            if( !same ) {
+                buffer2 = (WorkType*) aligned64_malloc(nStand*nFFT * sizeof(WorkType));
+            }
+        }
+        
+        #ifdef _OPENMP
+            #pragma omp for schedule(OMP_SCHEDULER)
+        #endif
+        for(c=0; c<nChan; c++) {
+            rows1 = blas_channel_rows(data1, nStand, nChan, nFFT, c, buffer1, &ld1);
+            if( same ) {
+                blas_herk_n(nStand, nFFT, rows1, ld1, gram, nStand);
+            } else {
+                rows2 = blas_channel_rows(data2, nStand, nChan, nFFT, c, buffer2, &ld2);
+                blas_gemm_nc(nStand, nStand, nFFT, rows1, ld1, rows2, ld2, gram, nStand);
+            }
+            
+            for(bl=0; bl<nBL; bl++) {
+                *(dataA + bl*nChan + c) = OutType(*(gram + mapper[2*bl]*nStand + mapper[2*bl+1]) / (WorkReal) *(nActVis + bl));
+            }
+        }
+        
+        aligned64_free(gram);
+        aligned64_free(buffer1);
+        aligned64_free(buffer2);
+    }
+    
+    blas_threads_end(nBlasThreads);
+    
+    aligned64_free(nActVis);
+    aligned64_free(mapper);
+    
+    Py_END_ALLOW_THREADS
+    
+}
+
+
+template<typename InType, typename OutType>
+void compute_xengine_three(long nStand,
+                           long nChan,
+                           long nFFT,
+                           long nBL,
+                           InType const* dataX,
+                           InType const* dataY,
+                           unsigned char const* validX,
+                           unsigned char const* validY,
+                           OutType* dataA) {
+    // Setup
+    Py_BEGIN_ALLOW_THREADS
+    
+    typedef typename blas_work_type<InType>::type WorkType;
+    typedef typename WorkType::value_type WorkReal;
+    constexpr bool unpack = std::is_same<InType, int8_t>::value;
+    
+    // Mapper for baseline number to stand 1, stand 2
+    long s1, s2, *mapper;
+    long k = 0;
+    mapper = (long*) aligned64_malloc(nBL*2 * sizeof(long));
+    for(s1=0; s1<nStand; s1++) {
+        for(s2=s1; s2<nStand; s2++) {
+            mapper[2*k] = s1;
+            mapper[2*k+1] = s2;
+            k++;
+        }
+    }
+    
+    // Time-domain blanking control - XX, XY, YX, and YY
+    long bl, c, f;
+    long *nActVis;
+    nActVis = (long*) aligned64_malloc(4*nBL * sizeof(long));
+    
+    #ifdef _OPENMP
+        #pragma omp parallel for schedule(static) private(f)
+    #endif
+    for(bl=0; bl<nBL; bl++) {
+        *(nActVis + 4*bl + 0) = 0;
+        *(nActVis + 4*bl + 1) = 0;
+        *(nActVis + 4*bl + 2) = 0;
+        *(nActVis + 4*bl + 3) = 0;
+        for(f=0; f<nFFT; f++) {
+            *(nActVis + 4*bl + 0) += (long) (*(validX + mapper[2*bl]*nFFT + f) & *(validX + mapper[2*bl+1]*nFFT + f));
+            *(nActVis + 4*bl + 1) += (long) (*(validX + mapper[2*bl]*nFFT + f) & *(validY + mapper[2*bl+1]*nFFT + f));
+            *(nActVis + 4*bl + 2) += (long) (*(validY + mapper[2*bl]*nFFT + f) & *(validX + mapper[2*bl+1]*nFFT + f));
+            *(nActVis + 4*bl + 3) += (long) (*(validY + mapper[2*bl]*nFFT + f) & *(validY + mapper[2*bl+1]*nFFT + f));
+        }
+    }
+    
+    // Cross-multiplication and accumulation
+    int nBlasThreads = blas_threads_begin();
+    
+    #ifdef _OPENMP
+        #pragma omp parallel default(shared) private(bl, c, s1, s2)
+    #endif
+    {
+        int ldX, ldY;
+        WorkType const *rowsX, *rowsY;
+        WorkType *gramXX, *gramXY, *gramYY, *bufferX = NULL, *bufferY = NULL;
+        gramXX = (WorkType*) aligned64_malloc(3*nStand*nStand * sizeof(WorkType));
+        gramXY = gramXX + nStand*nStand;
+        gramYY = gramXX + 2*nStand*nStand;
+        if( unpack ) {
+            bufferX = (WorkType*) aligned64_malloc(nStand*nFFT * sizeof(WorkType));
+            bufferY = (WorkType*) aligned64_malloc(nStand*nFFT * sizeof(WorkType));
+        }
+        
+        #ifdef _OPENMP
+            #pragma omp for schedule(OMP_SCHEDULER)
+        #endif
+        for(c=0; c<nChan; c++) {
+            rowsX = blas_channel_rows(dataX, nStand, nChan, nFFT, c, bufferX, &ldX);
+            rowsY = blas_channel_rows(dataY, nStand, nChan, nFFT, c, bufferY, &ldY);
+            blas_herk_n(nStand, nFFT, rowsX, ldX, gramXX, nStand);
+            blas_gemm_nc(nStand, nStand, nFFT, rowsX, ldX, rowsY, ldY, gramXY, nStand);
+            blas_herk_n(nStand, nFFT, rowsY, ldY, gramYY, nStand);
+            
+            for(bl=0; bl<nBL; bl++) {
+                s1 = mapper[2*bl];
+                s2 = mapper[2*bl+1];
+                
+                // XX
+                *(dataA + 0*nBL*nChan + bl*nChan + c) = OutType(*(gramXX + s1*nStand + s2) / (WorkReal) *(nActVis + 4*bl + 0));
+                
+                // XY
+                *(dataA + 1*nBL*nChan + bl*nChan + c) = OutType(*(gramXY + s1*nStand + s2) / (WorkReal) *(nActVis + 4*bl + 1));
+                
+                // YX - the Hermitian transpose of XY
+                *(dataA + 2*nBL*nChan + bl*nChan + c) = OutType(conj(*(gramXY + s2*nStand + s1)) / (WorkReal) *(nActVis + 4*bl + 2));
+                
+                // YY
+                *(dataA + 3*nBL*nChan + bl*nChan + c) = OutType(*(gramYY + s1*nStand + s2) / (WorkReal) *(nActVis + 4*bl + 3));
+            }
+        }
+        
+        aligned64_free(gramXX);
+        aligned64_free(bufferX);
+        aligned64_free(bufferY);
+    }
+    
+    blas_threads_end(nBlasThreads);
+    
+    aligned64_free(nActVis);
+    aligned64_free(mapper);
+    
+    Py_END_ALLOW_THREADS
+    
+}
+
+#else // LSL_HAVE_OPENBLAS
+
 template<typename InType, typename OutType>
 void compute_xengine_two(long nStand,
                          long nChan,
@@ -915,6 +1134,9 @@ void compute_xengine_three(long nStand,
     Py_END_ALLOW_THREADS
     
 }
+
+
+#endif // LSL_HAVE_OPENBLAS
 
 
 static PyObject *XEngine2(PyObject *self, PyObject *args) {

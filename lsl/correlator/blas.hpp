@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <complex>
+#include <cstdint>
 
 #include "common.hpp"
 
@@ -61,3 +63,88 @@ inline void blas_dotc_sub(const int N,
     }
     *dotc = accum;
 }
+
+
+/*
+  Optimized BLAS (OpenBLAS) helpers for the X engines
+*/
+
+#ifdef LSL_HAVE_OPENBLAS
+
+#include <cblas.h>
+
+// Working type for the BLAS calls - CI8 is unpacked to single precision
+template<typename IType> struct blas_work_type          { typedef IType type; };
+template<>               struct blas_work_type<int8_t>  { typedef Complex32 type; };
+
+// C = A.B^H for row-major A (M x K) and B (N x K)
+inline void blas_gemm_nc(const int M, const int N, const int K,
+                         const Complex32* A, const int lda,
+                         const Complex32* B, const int ldb,
+                         Complex32* C, const int ldc) {
+    const Complex32 one(1.0, 0.0), zero(0.0, 0.0);
+    cblas_cgemm(CblasRowMajor, CblasNoTrans, CblasConjTrans, M, N, K,
+                &one, A, lda, B, ldb, &zero, C, ldc);
+}
+
+inline void blas_gemm_nc(const int M, const int N, const int K,
+                         const Complex64* A, const int lda,
+                         const Complex64* B, const int ldb,
+                         Complex64* C, const int ldc) {
+    const Complex64 one(1.0, 0.0), zero(0.0, 0.0);
+    cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasConjTrans, M, N, K,
+                &one, A, lda, B, ldb, &zero, C, ldc);
+}
+
+// Upper triangle (row <= column) of C = A.A^H for row-major A (N x K)
+inline void blas_herk_n(const int N, const int K,
+                        const Complex32* A, const int lda,
+                        Complex32* C, const int ldc) {
+    cblas_cherk(CblasRowMajor, CblasUpper, CblasNoTrans, N, K,
+                1.0f, A, lda, 0.0f, C, ldc);
+}
+
+inline void blas_herk_n(const int N, const int K,
+                        const Complex64* A, const int lda,
+                        Complex64* C, const int ldc) {
+    cblas_zherk(CblasRowMajor, CblasUpper, CblasNoTrans, N, K,
+                1.0, A, lda, 0.0, C, ldc);
+}
+
+// The nStand x nFFT matrix for channel c of a stand x channel x FFT array.
+// Complex data is used in place (leading dimension nChan*nFFT); CI8 is
+// unpacked into buffer (leading dimension nFFT).
+template<typename IType>
+inline const IType* blas_channel_rows(const IType* data, long nStand, long nChan, 
+                                      long nFFT, long c, IType* buffer, int* ld) {
+    *ld = (int) std::max(1L, nChan*nFFT);
+    return data + c*nFFT;
+}
+
+inline const Complex32* blas_channel_rows(const int8_t* data, long nStand, long nChan,
+                                          long nFFT, long c, Complex32* buffer, int* ld) {
+    long s, f;
+    const int8_t *row;
+    for(s=0; s<nStand; s++) {
+        row = data + 2*(s*nChan*nFFT + c*nFFT);
+        for(f=0; f<nFFT; f++) {
+            *(buffer + s*nFFT + f) = Complex32(*(row + 2*f), *(row + 2*f + 1));
+        }
+    }
+    *ld = (int) std::max(1L, nFFT);
+    return buffer;
+}
+
+// OpenBLAS is called from inside OpenMP loops so its own threading is turned
+// off for the duration and then restored
+inline int blas_threads_begin() {
+    int n = openblas_get_num_threads();
+    openblas_set_num_threads(1);
+    return n;
+}
+
+inline void blas_threads_end(int n) {
+    openblas_set_num_threads(n);
+}
+
+#endif // LSL_HAVE_OPENBLAS
