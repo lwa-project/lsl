@@ -172,41 +172,77 @@ def get_gsl():
     return outCFLAGS, outLIBS
 
 
-def get_fftw():
+def get_fftw(prefix=None):
     """Use pkg-config (if installed) to figure out the C flags and linker flags
-    needed to compile a C program with single precision FFTW3.  If FFTW3 cannot 
-    be found via pkg-config, some 'sane' values are returned."""
+    needed to compile a C program with single precision FFTW3 and then verify
+    that they work.  If FFTW3 cannot be found via pkg-config, some 'sane' values
+    are tried."""
     
-    try:
-        subprocess.check_call(['pkg-config', 'fftw3f', '--exists'])
-        
-        p = subprocess.Popen(['pkg-config', 'fftw3f', '--modversion'], stdout=subprocess.PIPE)
-        outVersion = p.communicate()[0].decode()
-        outVersion = outVersion.strip().split()
-        
-        p = subprocess.Popen(['pkg-config', 'fftw3f', '--cflags'], stdout=subprocess.PIPE)
-        outCFLAGS = p.communicate()[0].decode()
-        outCFLAGS = outCFLAGS.rstrip().split()
+    if prefix is not None:
+        outCFLAGS = [f"-I{prefix}/include",]
+        outLIBS = [f"-L{prefix}/lib", '-lfftw3f', '-lm']
+    else:
         try:
-            outCFLAGS = [str(v) for v in outCFLAGS]
-        except TypeError:
-            pass
+            subprocess.check_call(['pkg-config', 'fftw3f', '--exists'])
+            
+            p = subprocess.Popen(['pkg-config', 'fftw3f', '--modversion'], stdout=subprocess.PIPE)
+            outVersion = p.communicate()[0].decode()
+            outVersion = outVersion.strip().split()
+            
+            p = subprocess.Popen(['pkg-config', 'fftw3f', '--cflags'], stdout=subprocess.PIPE)
+            outCFLAGS = p.communicate()[0].decode()
+            outCFLAGS = outCFLAGS.rstrip().split()
+            
+            p = subprocess.Popen(['pkg-config', 'fftw3f', '--libs'], stdout=subprocess.PIPE)
+            outLIBS = p.communicate()[0].decode()
+            outLIBS = outLIBS.rstrip().split()
+            
+            if len(outVersion) > 0:
+                print(f"Found FFTW3, version {outVersion[0]}")
+                
+        except (OSError, subprocess.CalledProcessError):
+            print("WARNING:  single precision FFTW3 cannot be found, using defaults")
+            outCFLAGS = []
+            outLIBS = ['-lfftw3f', '-lm']
+            
+    d = Distribution()
+    b = d.get_command_obj('build_ext')
+    b.finalize_options()
+    b.extensions = [Extension('test', ['test.c'])]
+    b.build_extensions = lambda: None
+    b.run()
+    cc = b.compiler
+    
+    curdir = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        os.chdir(tmpdir)
         
-        p = subprocess.Popen(['pkg-config', 'fftw3f', '--libs'], stdout=subprocess.PIPE)
-        outLIBS = p.communicate()[0].decode()
-        outLIBS = outLIBS.rstrip().split()
+        with open('test.c', 'w') as fh:
+            fh.write(r"""#include <fftw3.h>
+int main(void) {
+float *in = (float*) fftwf_malloc(sizeof(float) * 16);
+fftwf_complex *out = (fftwf_complex*) fftwf_malloc(sizeof(fftwf_complex) * 9);
+fftwf_plan p = fftwf_plan_dft_r2c_1d(16, in, out, FFTW_ESTIMATE);
+fftwf_destroy_plan(p);
+fftwf_free(in);
+fftwf_free(out);
+return 0;
+}
+""")
+            
         try:
-            outLIBS = [str(v) for v in outLIBS]
-        except TypeError:
-            pass
+            cc.compile(['test.c'], extra_postargs=outCFLAGS)
+            cc.link_executable(['test.o'], 'test', extra_postargs=outLIBS)
+            subprocess.check_call(['./test'])
+        except Exception as e:
+            os.chdir(curdir)
+            raise RuntimeError("LSL requires single precision FFTW3 (libfftw3f) but it could not be used with "
+                               f"CFLAGS='{' '.join(outCFLAGS)}' and LIBS='{' '.join(outLIBS)}'.  Some FFTW3 "
+                               "installs only include double precision - install one built with single "
+                               "precision support or point --with-fftw/WITH_FFTW at one: "
+                               f"{str(e)}")
             
-        if len(outVersion) > 0:
-            print(f"Found FFTW3, version {outVersion[0]}")
-            
-    except (OSError, subprocess.CalledProcessError):
-        print("WARNING:  single precision FFTW3 cannot be found, using defaults")
-        outCFLAGS = []
-        outLIBS = ['-lfftw3f', '-lm']
+        os.chdir(curdir)
         
     return outCFLAGS, outLIBS
 
@@ -399,11 +435,7 @@ class lsl_build_ext(build_ext):
         ## Grab the FFTW flags
         if os.getenv('WITH_FFTW', None) is not None:
             self.with_fftw = os.getenv('WITH_FFTW')
-        if self.with_fftw is not None:
-            fftwFlags = [f"-I{self.with_fftw}/include",]
-            fftwLibs = [f"-L{self.with_fftw}/lib", '-lfftw3f']
-        else:
-            fftwFlags, fftwLibs = get_fftw()
+        fftwFlags, fftwLibs = get_fftw(prefix=self.with_fftw)
             
         ## Grab the OpenBLAS flags
         if os.getenv('WITH_OPENBLAS', None) is not None:

@@ -11,6 +11,7 @@
  * Added optional OpenBLAS support to the X-engines in lsl.correlator._core and lsl.correlator._stokes (disable with WITH_OPENBLAS=no)
  * Fixed lsl.correlator.fx.FXStokes only applying the gain correction to the first four baselines
  * Fixed how U and V are computed for baselines in lsl.correlator.fx.FXStokes/XStokes
+ * Fail early during builds where single precision FFTW is not available
 
 4.0.1:
  * Fixed a bug that caused the astrostatus.py script to crash
