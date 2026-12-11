@@ -45,7 +45,7 @@ void compute_stokes_real(long nStand,
                          double const* window,
                          OutType* psd) {
     // Setup
-    long i, j, k, l;
+    long ij, i, j, k, l;
     
     // Create the FFTW plan                          
     float *inP, *inX, *inY;                          
@@ -66,94 +66,114 @@ void compute_stokes_real(long nStand,
     
     // Time-domain blanking control
     double cleanFactor;
-    long nActFFT;
+    long *nActFFT, *tAct, *tActAll;
+    OutType *tPSD, *tPSDAll;
+    int nUsed;
+    
+    nActFFT = (long*) calloc(nStand, sizeof(long));
+    tPSDAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*4*nStand*nChan);
+    tActAll = (long*) aligned64_malloc(sizeof(long) * omp_get_max_threads()*nStand);
+    nUsed = 1;
     
     #ifdef _OPENMP
-        #pragma omp parallel default(shared) private(inX, inY, outX, outY, i, j, k, l, secStart, cleanFactor, nActFFT)
+        #pragma omp parallel default(shared) private(inX, inY, outX, outY, ij, i, j, k, l, secStart, cleanFactor, tPSD, tAct)
     #endif
     {
         inX = (float*) fftwf_malloc(sizeof(float) * 2*nChan*nTap);
         inY = (float*) fftwf_malloc(sizeof(float) * 2*nChan*nTap);
         outX = (Complex32*) fftwf_malloc(sizeof(Complex32) * (nChan+1)*nTap);
         outY = (Complex32*) fftwf_malloc(sizeof(Complex32) * (nChan+1)*nTap);
+        tPSD = tPSDAll + omp_get_thread_num()*4*nStand*nChan;
+        memset(tPSD, 0, sizeof(OutType) * 4*nStand*nChan);
+        tAct = tActAll + omp_get_thread_num()*nStand;
+        memset(tAct, 0, sizeof(long) * nStand);
         
         #ifdef _OPENMP
-            #pragma omp for schedule(OMP_SCHEDULER)
+            #pragma omp single
         #endif
-        for(i=0; i<nStand; i++) {
-            nActFFT = 0;
+        nUsed = omp_get_num_threads();
+        
+        #ifdef _OPENMP
+            #pragma omp for schedule(static)
+        #endif
+        for(ij=0; ij<nStand*nFFT; ij++) {
+            i = ij / nFFT;
+            j = ij % nFFT;
             
-            for(j=0; j<nFFT; j++) {
-                cleanFactor = 1.0;
-                secStart = nSamps * i + 2*nChan*j/Overlap;
-                
-                for(k=0; k<2*nChan*nTap; k+=2) {
-                    if( secStart - 2*nChan*(nTap-1) + k < nSamps*i ) {
-                        inX[k] = 0.0;
-                        inY[k] = 0.0;
-                    } else {
-                        inX[k] = (float) *(dataX + secStart - 2*nChan*(nTap-1) + k);
-                        inY[k] = (float) *(dataY + secStart - 2*nChan*(nTap-1) + k);
-                    }
-                    if( secStart - 2*nChan*(nTap-1) + k + 1 < nSamps*i ) {
-                        inX[k+1] = 0.0;
-                        inY[k+1] = 0.0;
-                    } else {
-                        inX[k+1] = (float) *(dataX + secStart - 2*nChan*(nTap-1) + k + 1);
-                        inY[k+1] = (float) *(dataY + secStart - 2*nChan*(nTap-1) + k + 1);
-                    }
-                    
-                    if( Clip && (   fabs(inX[k]) >= Clip || fabs(inY[k]) >= Clip \
-                                 || fabs(inX[k+1]) >= Clip || fabs(inY[k+1]) >= Clip) ) {
-                        cleanFactor = 0.0;
-                    }
-                    
-                    if( window != NULL ) {
-                        inX[k] *= *(window + k);
-                        inY[k] *= *(window + k);
-                        inX[k+1] *= *(window + k + 1);
-                        inY[k+1] *= *(window + k + 1);
-                    }
+            cleanFactor = 1.0;
+            secStart = nSamps * i + 2*nChan*j/Overlap;
+            
+            for(k=0; k<2*nChan*nTap; k+=2) {
+                if( secStart - 2*nChan*(nTap-1) + k < nSamps*i ) {
+                    inX[k] = 0.0;
+                    inY[k] = 0.0;
+                } else {
+                    inX[k] = (float) *(dataX + secStart - 2*nChan*(nTap-1) + k);
+                    inY[k] = (float) *(dataY + secStart - 2*nChan*(nTap-1) + k);
+                }
+                if( secStart - 2*nChan*(nTap-1) + k + 1 < nSamps*i ) {
+                    inX[k+1] = 0.0;
+                    inY[k+1] = 0.0;
+                } else {
+                    inX[k+1] = (float) *(dataX + secStart - 2*nChan*(nTap-1) + k + 1);
+                    inY[k+1] = (float) *(dataY + secStart - 2*nChan*(nTap-1) + k + 1);
                 }
                 
-                fftwf_execute_dft_r2c(p, \
-                                      inX, \
-                                      reinterpret_cast<fftwf_complex*>(outX));
-                fftwf_execute_dft_r2c(p, \
-                                      inY, \
-                                      reinterpret_cast<fftwf_complex*>(outY));
-                
-                for(l=1; l<nTap; l++) {
-                    for(k=0; k<nChan; k++) {
-                        outX[k] += outX[k+l*(nChan+1)];
-                        outY[k] += outY[k+l*(nChan+1)];
-                    }
+                if( Clip && (   fabs(inX[k]) >= Clip || fabs(inY[k]) >= Clip \
+                             || fabs(inX[k+1]) >= Clip || fabs(inY[k+1]) >= Clip) ) {
+                    cleanFactor = 0.0;
                 }
                 
-                for(k=0; k<nChan; k++) {
-                    // I
-                    *(psd + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outX[k]);
-                    *(psd + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outY[k]);
-                    
-                    // Q
-                    *(psd + 1*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outX[k]);
-                    *(psd + 1*nChan*nStand + nChan*i + k) -= cleanFactor*abs2(outY[k]);
-                    
-                    // U
-                    *(psd + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*outX[k].real()*outY[k].real();
-                    *(psd + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*outX[k].imag()*outY[k].imag();
-                    
-                    // V
-                    *(psd + 3*nChan*nStand + nChan*i + k) +=2*cleanFactor*outX[k].imag()*outY[k].real();
-                    *(psd + 3*nChan*nStand + nChan*i + k) -=2*cleanFactor*outX[k].real()*outY[k].imag();
+                if( window != NULL ) {
+                    inX[k] *= *(window + k);
+                    inY[k] *= *(window + k);
+                    inX[k+1] *= *(window + k + 1);
+                    inY[k+1] *= *(window + k + 1);
                 }
-                
-                nActFFT += (long) cleanFactor;
             }
             
-            // Scale FFTs
-            for(j=0; j<4; j++) {
-                blas_scal(nChan, 1.0/(2*nChan*nActFFT), (psd + j*nChan*nStand + nChan*i), 1);
+            fftwf_execute_dft_r2c(p, \
+                                  inX, \
+                                  reinterpret_cast<fftwf_complex*>(outX));
+            fftwf_execute_dft_r2c(p, \
+                                  inY, \
+                                  reinterpret_cast<fftwf_complex*>(outY));
+            
+            for(l=1; l<nTap; l++) {
+                for(k=0; k<nChan; k++) {
+                    outX[k] += outX[k+l*(nChan+1)];
+                    outY[k] += outY[k+l*(nChan+1)];
+                }
+            }
+            
+            for(k=0; k<nChan; k++) {
+                // I
+                *(tPSD + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outX[k]);
+                *(tPSD + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outY[k]);
+                
+                // Q
+                *(tPSD + 1*nChan*nStand + nChan*i + k) += cleanFactor*abs2(outX[k]);
+                *(tPSD + 1*nChan*nStand + nChan*i + k) -= cleanFactor*abs2(outY[k]);
+                
+                // U
+                *(tPSD + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*outX[k].real()*outY[k].real();
+                *(tPSD + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*outX[k].imag()*outY[k].imag();
+                
+                // V
+                *(tPSD + 3*nChan*nStand + nChan*i + k) +=2*cleanFactor*outX[k].imag()*outY[k].real();
+                *(tPSD + 3*nChan*nStand + nChan*i + k) -=2*cleanFactor*outX[k].real()*outY[k].imag();
+            }
+            
+            *(tAct + i) += (long) cleanFactor;
+        }
+        
+        // Combine the per-thread partial sums in thread order so that the result is reproducible
+        #ifdef _OPENMP
+            #pragma omp for schedule(static)
+        #endif
+        for(k=0; k<4*nStand*nChan; k++) {
+            for(l=0; l<nUsed; l++) {
+                *(psd + k) += *(tPSDAll + l*4*nStand*nChan + k);
             }
         }
         
@@ -162,6 +182,23 @@ void compute_stokes_real(long nStand,
         fftwf_free(outX);
         fftwf_free(outY);
     }
+    
+    // Combine the per-thread counts in thread order
+    for(l=0; l<nUsed; l++) {
+        for(i=0; i<nStand; i++) {
+            *(nActFFT + i) += *(tActAll + l*nStand + i);
+        }
+    }
+    aligned64_free(tPSDAll);
+    aligned64_free(tActAll);
+    
+    for(i=0; i<nStand; i++) {
+        // Scale FFTs
+        for(j=0; j<4; j++) {
+            blas_scal(nChan, 1.0/(2*nChan*(*(nActFFT + i))), (psd + j*nChan*nStand + nChan*i), 1);
+        }
+    }
+    free(nActFFT);
     
     Py_END_ALLOW_THREADS
     
@@ -184,7 +221,7 @@ void compute_stokes_complex(long nStand,
                             double const* window,
                             OutType* psd) {
     // Setup
-    long i, j, k, l;
+    long ij, i, j, k, l;
     
     // Create the FFTW plan
     Complex32 *inP, *inX, *inY;
@@ -200,101 +237,138 @@ void compute_stokes_complex(long nStand,
     
     // Data indexing and access
     long secStart;
-    double* temp2;
     
     // Time-domain blanking control
     double cleanFactor;
-    long nActFFT;
+    long *nActFFT, *tAct, *tActAll;
+    OutType *tPSD, *tPSDAll;
+    int nUsed;
+    double* temp2;
+    
+    nActFFT = (long*) calloc(nStand, sizeof(long));
+    tPSDAll = (OutType*) aligned64_malloc(sizeof(OutType) * omp_get_max_threads()*4*nStand*nChan);
+    tActAll = (long*) aligned64_malloc(sizeof(long) * omp_get_max_threads()*nStand);
+    nUsed = 1;
     
     #ifdef _OPENMP
-        #pragma omp parallel default(shared) private(inX, inY, i, j, k, l, secStart, cleanFactor, nActFFT, temp2)
+        #pragma omp parallel default(shared) private(inX, inY, ij, i, j, k, l, secStart, cleanFactor, tPSD, tAct)
     #endif
     {
         inX = (Complex32*) fftwf_malloc(sizeof(Complex32) * nChan*nTap);
         inY = (Complex32*) fftwf_malloc(sizeof(Complex32) * nChan*nTap);
-        temp2 = (double*) aligned64_malloc(sizeof(double) * (nChan/2+nChan%2));
+        tPSD = tPSDAll + omp_get_thread_num()*4*nStand*nChan;
+        memset(tPSD, 0, sizeof(OutType) * 4*nStand*nChan);
+        tAct = tActAll + omp_get_thread_num()*nStand;
+        memset(tAct, 0, sizeof(long) * nStand);
         
         #ifdef _OPENMP
-            #pragma omp for schedule(OMP_SCHEDULER)
+            #pragma omp single
         #endif
-        for(i=0; i<nStand; i++) {
-            nActFFT = 0;
+        nUsed = omp_get_num_threads();
+        
+        #ifdef _OPENMP
+            #pragma omp for schedule(static)
+        #endif
+        for(ij=0; ij<nStand*nFFT; ij++) {
+            i = ij / nFFT;
+            j = ij % nFFT;
             
-            for(j=0; j<nFFT; j++) {
-                cleanFactor = 1.0;
-                secStart = nSamps * i + nChan*j/Overlap;
-                
-                for(k=0; k<nChan*nTap; k++) {
-                    if( secStart - nChan*(nTap-1) + k < nSamps*i ) {
-                        inX[k] = 0.0;
-                        inY[k] = 0.0;
-                    } else {
-                        inX[k] = Complex32(*(dataX + 2*secStart - 2*nChan*(nTap-1) + 2*k + 0), \
-                                           *(dataX + 2*secStart - 2*nChan*(nTap-1) + 2*k + 1));
-                        inY[k] = Complex32(*(dataY + 2*secStart - 2*nChan*(nTap-1) + 2*k + 0), \
-                                           *(dataY + 2*secStart - 2*nChan*(nTap-1) + 2*k + 1));
-                    }
-                    
-                    if( Clip && ( abs(inX[k]) >= Clip || abs(inY[k]) >= Clip ) ) {
-                        cleanFactor = 0.0;
-                    }
-                    
-                    if( window != NULL ) {
-                        inX[k] *= *(window + k);
-                        inY[k] *= *(window + k);
-                    }
+            cleanFactor = 1.0;
+            secStart = nSamps * i + nChan*j/Overlap;
+            
+            for(k=0; k<nChan*nTap; k++) {
+                if( secStart - nChan*(nTap-1) + k < nSamps*i ) {
+                    inX[k] = 0.0;
+                    inY[k] = 0.0;
+                } else {
+                    inX[k] = Complex32(*(dataX + 2*secStart - 2*nChan*(nTap-1) + 2*k + 0), \
+                                       *(dataX + 2*secStart - 2*nChan*(nTap-1) + 2*k + 1));
+                    inY[k] = Complex32(*(dataY + 2*secStart - 2*nChan*(nTap-1) + 2*k + 0), \
+                                       *(dataY + 2*secStart - 2*nChan*(nTap-1) + 2*k + 1));
                 }
                 
-                fftwf_execute_dft(p, \
-                                  reinterpret_cast<fftwf_complex*>(inX), \
-                                  reinterpret_cast<fftwf_complex*>(inX));
-                fftwf_execute_dft(p,  \
-                                  reinterpret_cast<fftwf_complex*>(inY), \
-                                  reinterpret_cast<fftwf_complex*>(inY));
-                
-                for(l=1; l<nTap; l++) {
-                    for(k=0; k<nChan; k++) {
-                        inX[k] += inX[k+l*nChan];
-                        inY[k] += inY[k+l*nChan];
-                    }
+                if( Clip && ( abs(inX[k]) >= Clip || abs(inY[k]) >= Clip ) ) {
+                    cleanFactor = 0.0;
                 }
                 
-                for(k=0; k<nChan; k++) {
-                    // I
-                    *(psd + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inX[k]);
-                    *(psd + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inY[k]);
-                    
-                    // Q
-                    *(psd + 1*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inX[k]);
-                    *(psd + 1*nChan*nStand + nChan*i + k) -= cleanFactor*abs2(inY[k]);
-                    
-                    // U
-                    *(psd + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*inX[k].real()*inY[k].real();
-                    *(psd + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*inX[k].imag()*inY[k].imag();
-                    
-                    // V
-                    *(psd + 3*nChan*nStand + nChan*i + k) +=2*cleanFactor*inX[k].imag()*inY[k].real();
-                    *(psd + 3*nChan*nStand + nChan*i + k) -=2*cleanFactor*inX[k].real()*inY[k].imag();
+                if( window != NULL ) {
+                    inX[k] *= *(window + k);
+                    inY[k] *= *(window + k);
                 }
-                
-                nActFFT += (long) cleanFactor;
             }
             
-            for(j=0; j<4; j++) {
-                // Shift FFTs
-                memcpy(temp2, (psd + j*nChan*nStand + nChan*i), sizeof(OutType)*(nChan/2+nChan%2));
-                memmove((psd + j*nChan*nStand + nChan*i), (psd + j*nChan*nStand + nChan*i)+nChan/2+nChan%2, sizeof(OutType)*nChan/2);
-                memcpy((psd + j*nChan*nStand + nChan*i)+nChan/2, temp2, sizeof(OutType)*(nChan/2+nChan%2));
+            fftwf_execute_dft(p, \
+                              reinterpret_cast<fftwf_complex*>(inX), \
+                              reinterpret_cast<fftwf_complex*>(inX));
+            fftwf_execute_dft(p,  \
+                              reinterpret_cast<fftwf_complex*>(inY), \
+                              reinterpret_cast<fftwf_complex*>(inY));
+            
+            for(l=1; l<nTap; l++) {
+                for(k=0; k<nChan; k++) {
+                    inX[k] += inX[k+l*nChan];
+                    inY[k] += inY[k+l*nChan];
+                }
+            }
+            
+            for(k=0; k<nChan; k++) {
+                // I
+                *(tPSD + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inX[k]);
+                *(tPSD + 0*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inY[k]);
                 
-                // Scale FFTs
-                blas_scal(nChan, 1.0/(nActFFT*nChan), (psd + j*nChan*nStand + nChan*i), 1);
+                // Q
+                *(tPSD + 1*nChan*nStand + nChan*i + k) += cleanFactor*abs2(inX[k]);
+                *(tPSD + 1*nChan*nStand + nChan*i + k) -= cleanFactor*abs2(inY[k]);
+                
+                // U
+                *(tPSD + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*inX[k].real()*inY[k].real();
+                *(tPSD + 2*nChan*nStand + nChan*i + k) += 2*cleanFactor*inX[k].imag()*inY[k].imag();
+                
+                // V
+                *(tPSD + 3*nChan*nStand + nChan*i + k) +=2*cleanFactor*inX[k].imag()*inY[k].real();
+                *(tPSD + 3*nChan*nStand + nChan*i + k) -=2*cleanFactor*inX[k].real()*inY[k].imag();
+            }
+            
+            *(tAct + i) += (long) cleanFactor;
+        }
+        
+        // Combine the per-thread partial sums in thread order so that the result is reproducible
+        #ifdef _OPENMP
+            #pragma omp for schedule(static)
+        #endif
+        for(k=0; k<4*nStand*nChan; k++) {
+            for(l=0; l<nUsed; l++) {
+                *(psd + k) += *(tPSDAll + l*4*nStand*nChan + k);
             }
         }
         
         fftwf_free(inX);
         fftwf_free(inY);
-        aligned64_free(temp2);
     }
+    
+    // Combine the per-thread counts in thread order
+    for(l=0; l<nUsed; l++) {
+        for(i=0; i<nStand; i++) {
+            *(nActFFT + i) += *(tActAll + l*nStand + i);
+        }
+    }
+    aligned64_free(tPSDAll);
+    aligned64_free(tActAll);
+    
+    temp2 = (double*) aligned64_malloc(sizeof(double) * (nChan/2+nChan%2));
+    for(i=0; i<nStand; i++) {
+        for(j=0; j<4; j++) {
+            // Shift FFTs
+            memcpy(temp2, (psd + j*nChan*nStand + nChan*i), sizeof(OutType)*(nChan/2+nChan%2));
+            memmove((psd + j*nChan*nStand + nChan*i), (psd + j*nChan*nStand + nChan*i)+nChan/2+nChan%2, sizeof(OutType)*nChan/2);
+            memcpy((psd + j*nChan*nStand + nChan*i)+nChan/2, temp2, sizeof(OutType)*(nChan/2+nChan%2));
+            
+            // Scale FFTs
+            blas_scal(nChan, 1.0/(*(nActFFT + i)*nChan), (psd + j*nChan*nStand + nChan*i), 1);
+        }
+    }
+    aligned64_free(temp2);
+    free(nActFFT);
     
     Py_END_ALLOW_THREADS
     
@@ -620,6 +694,125 @@ Outputs:\n\
 */
 
 
+#ifdef LSL_HAVE_OPENBLAS
+
+/*
+  BLAS-backed version.  For each channel c, gramXY[s1][s2] is
+    sum_f dataX[s1][c][f] * conj(dataY[s2][c][f])
+  and the XX/YY grams are the same with X/X and Y/Y (upper triangle only).
+*/
+
+template<typename InType, typename OutType>
+void compute_xengine_three(long nStand,
+                           long nChan,
+                           long nFFT,
+                           long nBL,
+                           InType const* dataX,
+                           InType const* dataY,
+                           unsigned char const* validX,
+                           unsigned char const* validY,
+                           OutType* dataA) {
+    // Setup
+    Py_BEGIN_ALLOW_THREADS
+    
+    typedef typename blas_work_type<InType>::type WorkType;
+    typedef typename WorkType::value_type WorkReal;
+    constexpr bool unpack = std::is_same<InType, int8_t>::value;
+    
+    // Mapper for baseline number to stand 1, stand 2
+    long s1, s2, *mapper;
+    long k = 0;
+    mapper = (long*) aligned64_malloc(nBL*2 * sizeof(long));
+    for(s1=0; s1<nStand; s1++) {
+        for(s2=s1; s2<nStand; s2++) {
+            mapper[2*k] = s1;
+            mapper[2*k+1] = s2;
+            k++;
+        }
+    }
+    
+    // Time-domain blanking control
+    long bl, c, f;
+    long *nActVis;
+    nActVis = (long*) aligned64_malloc(nBL * sizeof(long));
+    
+    #ifdef _OPENMP
+        #pragma omp parallel for schedule(static) private(f)
+    #endif
+    for(bl=0; bl<nBL; bl++) {
+        *(nActVis + bl) = 0;
+        for(f=0; f<nFFT; f++) {
+            *(nActVis + bl) += (long) (*(validX + mapper[2*bl]*nFFT + f) & *(validY + mapper[2*bl+1]*nFFT + f));
+        }
+    }
+    
+    // Cross-multiplication and accumulation
+    blas_threads_begin();
+    
+    #ifdef _OPENMP
+        #pragma omp parallel default(shared) private(bl, c, s1, s2)
+    #endif
+    {
+        int ldX, ldY;
+        WorkType tempVis1, tempVis2;
+        WorkType const *rowsX, *rowsY;
+        WorkType *gramXX, *gramXY, *gramYY, *bufferX = NULL, *bufferY = NULL;
+        gramXX = (WorkType*) aligned64_malloc(3*nStand*nStand * sizeof(WorkType));
+        gramXY = gramXX + nStand*nStand;
+        gramYY = gramXX + 2*nStand*nStand;
+        if( unpack ) {
+            bufferX = (WorkType*) aligned64_malloc(nStand*nFFT * sizeof(WorkType));
+            bufferY = (WorkType*) aligned64_malloc(nStand*nFFT * sizeof(WorkType));
+        }
+        
+        #ifdef _OPENMP
+            #pragma omp for schedule(OMP_SCHEDULER)
+        #endif
+        for(c=0; c<nChan; c++) {
+            rowsX = blas_channel_rows(dataX, nStand, nChan, nFFT, c, bufferX, &ldX);
+            rowsY = blas_channel_rows(dataY, nStand, nChan, nFFT, c, bufferY, &ldY);
+            blas_herk_n(nStand, nFFT, rowsX, ldX, gramXX, nStand);
+            blas_gemm_nc(nStand, nStand, nFFT, rowsX, ldX, rowsY, ldY, gramXY, nStand);
+            blas_herk_n(nStand, nFFT, rowsY, ldY, gramYY, nStand);
+            
+            for(bl=0; bl<nBL; bl++) {
+                s1 = mapper[2*bl];
+                s2 = mapper[2*bl+1];
+                
+                // I
+                tempVis1 = *(gramXX + s1*nStand + s2);
+                tempVis2 = *(gramYY + s1*nStand + s2);
+                *(dataA + 0*nBL*nChan + bl*nChan + c) = OutType((tempVis1 + tempVis2) / (WorkReal) *(nActVis + bl));
+                
+                // Q
+                *(dataA + 1*nBL*nChan + bl*nChan + c) = OutType((tempVis1 - tempVis2) / (WorkReal) *(nActVis + bl));
+                
+                // U
+                tempVis1 = *(gramXY + s1*nStand + s2);
+                tempVis2 = conj(tempVis1);
+                *(dataA + 2*nBL*nChan + bl*nChan + c) = OutType((tempVis1 + tempVis2) / (WorkReal) *(nActVis + bl));
+                
+                // V
+                *(dataA + 3*nBL*nChan + bl*nChan + c) = OutType((tempVis1 - tempVis2) / (WorkReal) *(nActVis + bl) / WorkType(0,1));
+            }
+        }
+        
+        aligned64_free(gramXX);
+        aligned64_free(bufferX);
+        aligned64_free(bufferY);
+    }
+    
+    blas_threads_end();
+    
+    aligned64_free(nActVis);
+    aligned64_free(mapper);
+    
+    Py_END_ALLOW_THREADS
+    
+}
+
+#else // LSL_HAVE_OPENBLAS
+
 template<typename InType, typename OutType>
 void compute_xengine_three(long nStand,
                            long nChan,
@@ -690,6 +883,9 @@ void compute_xengine_three(long nStand,
     Py_END_ALLOW_THREADS
     
 }
+
+
+#endif // LSL_HAVE_OPENBLAS
 
 
 static PyObject *XEngine3(PyObject *self, PyObject *args) {

@@ -7,6 +7,9 @@
  * Fixed a normalization problem in lsl.imaging._gridder
  * Added lsl.imaging.selfcal.check_delays to check delay_only solutions for cycle ambiguities
  * Improved the documentation in the lsl.imaging.selfcal module
+ * Improved the performance of the F-engines in lsl.correlator._core and the spectrometers in lsl.correlator._spec and lsl.correlator._stokes
+ * Added optional OpenBLAS support to the X-engines in lsl.correlator._core and lsl.correlator._stokes (disable with WITH_OPENBLAS=no)
+ * Fixed lsl.correlator.fx.FXStokes only applying the gain correction to the first four baselines
 
 4.0.1:
  * Fixed a bug that caused the astrostatus.py script to crash

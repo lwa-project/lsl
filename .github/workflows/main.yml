@@ -30,6 +30,7 @@ jobs:
             libfftw3-dev \
             libgdbm-dev \
             libgsl-dev \
+            libopenblas-dev \
             pkg-config \
             software-properties-common
           sudo add-apt-repository -y ppa:kernsuite/kern-9

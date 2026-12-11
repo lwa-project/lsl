@@ -664,8 +664,15 @@ class FXMaster_tests(unittest.TestCase):
             station = stations.parse_ssmif(fh)
         antennas = station.antennas
         
-        freq, cps = fx.FXMaster(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
-                            gain_correct=True)
+        blList, freq, cps = fx.FXMaster(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
+                                        gain_correct=False, return_baselines=True)
+        blList, freq, cpsGC = fx.FXMaster(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
+                                          gain_correct=True, return_baselines=True)
+        
+        # Every baseline should be divided by the cable gains of its two antennas
+        for bl,(ant1,ant2) in enumerate(blList):
+            gain = np.sqrt(ant1.cable.gain(freq)*ant2.cable.gain(freq))
+            np.testing.assert_allclose(cpsGC[bl,:], cps[bl,:]/gain, rtol=1e-5)
                             
     def test_correlator_baselines(self):
         """Test that the return_baselines keyword works."""
@@ -677,8 +684,29 @@ class FXMaster_tests(unittest.TestCase):
             station = stations.parse_ssmif(fh)
         antennas = station.antennas
         
+        for i in range(self.nAnt):
+            antennas[i].stand.x = 0.0
+            antennas[i].stand.y = 0.0
+            antennas[i].stand.z = 0.0
+            antennas[i].cable.length = 0.0
+            
         blList, freq, cps = fx.FXMaster(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
-                                    return_baselines=True)
+                                        return_baselines=True)
+        
+        # The baselines are all pairs of X antennas in input order
+        ants = [a for a in antennas[:self.nAnt] if a.pol == 0]
+        self.assertEqual([(a1.id, a2.id) for (a1,a2) in blList],
+                         [(ants[i].id, ants[j].id) for i in range(len(ants)) for j in range(i+1, len(ants))])
+        self.assertEqual(len(blList), cps.shape[0])
+        
+        # Each visibility should be the cross-correlation of the antennas listed for it
+        LFFT = cps.shape[1]
+        nFFT = fakeData.shape[1]//LFFT
+        index = {a.id: i for (i,a) in enumerate(antennas[:self.nAnt])}
+        for bl,(ant1,ant2) in enumerate(blList):
+            f1 = np.fft.fftshift(np.fft.fft(fakeData[index[ant1.id],:nFFT*LFFT].reshape(nFFT,LFFT), axis=1), axes=1)
+            f2 = np.fft.fftshift(np.fft.fft(fakeData[index[ant2.id],:nFFT*LFFT].reshape(nFFT,LFFT), axis=1), axes=1)
+            lsl.testing.assert_allclose(cps[bl,:], (f1*f2.conj()).sum(axis=0)/(LFFT*nFFT), rtol=1e-4)
                                     
     def test_correlator_pol(self):
         """Test various correlator polarization settings."""
@@ -979,8 +1007,15 @@ class FXStokes_tests(unittest.TestCase):
             station = stations.parse_ssmif(fh)
         antennas = station.antennas
         
-        freq, cps = fx.FXStokes(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
-                            gain_correct=True)
+        blList, freq, cps = fx.FXStokes(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
+                                        gain_correct=False, return_baselines=True)
+        blList, freq, cpsGC = fx.FXStokes(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
+                                          gain_correct=True, return_baselines=True)
+        
+        # Every baseline should be divided by the cable gains of its two antennas
+        for bl,(ant1,ant2) in enumerate(blList):
+            gain = np.sqrt(ant1.cable.gain(freq)*ant2.cable.gain(freq))
+            np.testing.assert_allclose(cpsGC[:,bl,:], cps[:,bl,:]/gain, rtol=1e-5)
                             
     def test_correlator_baselines(self):
         """Test that the return_baselines keyword works."""
@@ -992,8 +1027,41 @@ class FXStokes_tests(unittest.TestCase):
             station = stations.parse_ssmif(fh)
         antennas = station.antennas
         
+        for i in range(self.nAnt):
+            antennas[i].stand.x = 0.0
+            antennas[i].stand.y = 0.0
+            antennas[i].stand.z = 0.0
+            antennas[i].cable.length = 0.0
+            
         blList, freq, cps = fx.FXStokes(fakeData, antennas[:self.nAnt], sample_rate=1e5, central_freq=38e6, 
-                                    return_baselines=True)
+                                        return_baselines=True)
+        
+        # The baselines are (X of stand 1, Y of stand 2) for all stand pairs in input order
+        antsX = [a for a in antennas[:self.nAnt] if a.pol == 0]
+        antsY = [a for a in antennas[:self.nAnt] if a.pol == 1]
+        self.assertEqual([(a1.id, a2.id) for (a1,a2) in blList],
+                         [(antsX[i].id, antsY[j].id) for i in range(len(antsX)) for j in range(i+1, len(antsX))])
+        self.assertEqual(len(blList), cps.shape[1])
+        
+        # Each visibility should be the Stokes parameters for the stands listed for it
+        LFFT = cps.shape[2]
+        nFFT = fakeData.shape[1]//LFFT
+        index = {(a.stand.id, a.pol): i for (i,a) in enumerate(antennas[:self.nAnt])}
+        def spectra(stand, pol):
+            data = fakeData[index[(stand.id, pol)],:nFFT*LFFT].reshape(nFFT,LFFT)
+            return np.fft.fftshift(np.fft.fft(data, axis=1), axes=1)
+            
+        for bl,(ant1,ant2) in enumerate(blList):
+            f1X, f1Y = spectra(ant1.stand, 0), spectra(ant1.stand, 1)
+            f2X, f2Y = spectra(ant2.stand, 0), spectra(ant2.stand, 1)
+            
+            cps2 = np.zeros((4,LFFT), dtype=cps.dtype)
+            cps2[0,:] = (f1X*f2X.conj() + f1Y*f2Y.conj()).sum(axis=0)
+            cps2[1,:] = (f1X*f2X.conj() - f1Y*f2Y.conj()).sum(axis=0)
+            cps2[2,:] = (f1X*f2Y.conj() + f1X.conj()*f2Y).sum(axis=0)
+            cps2[3,:] = ((f1X*f2Y.conj() - f1X.conj()*f2Y)/1j).sum(axis=0)
+            cps2 /= (LFFT*nFFT)
+            lsl.testing.assert_allclose(cps[:,bl,:], cps2, rtol=1e-4)
         
     def test_correlator_odd_complex(self):
         """Test the FXStokes function on odd-sized complex transforms."""
@@ -1021,8 +1089,7 @@ class XMaster_tests(unittest.TestCase):
         warnings.simplefilter('ignore')
         np.random.seed(1234)
         
-    def run_xengine_test_complex(self, dtype, nchan=256, gain_correct=False,
-                                       return_baselines=False, phase_center='z'):
+    def run_xengine_test_complex(self, dtype, nchan=256, return_baselines=False, phase_center='z'):
         _, fakeData_np = _make_complex_data((self.nAnt,1024), scale=16, offset=3+3j, dtype=dtype)
         nFFT = 1024 // nchan
         
@@ -1044,10 +1111,12 @@ class XMaster_tests(unittest.TestCase):
                 signalsF[i,:,j] = np.fft.fftshift( np.fft.fft(fakeData_np[i,j*nchan:(j+1)*nchan]) )
                 
         cps = fx.XMaster(freq, signalsF, antennas[:self.nAnt],
-                         gain_correct=gain_correct,
                          return_baselines=return_baselines)
         if return_baselines:
             baselines, cps = cps
+            ants = [a for a in antennas[:self.nAnt] if a.pol == 0]
+            self.assertEqual([(a1.id, a2.id) for (a1,a2) in baselines],
+                             [(ants[i].id, ants[j].id) for i in range(len(ants)) for j in range(i+1, len(ants))])
             
         cps2 = np.zeros_like(cps)
         blc = 0
@@ -1077,7 +1146,27 @@ class XMaster_tests(unittest.TestCase):
     def test_correlator_gaincorrect(self):
         """Test appling gain correction to the correlator output."""
         
-        self.run_xengine_test_complex(np.complex64, gain_correct=True)
+        _, fakeData_np = _make_complex_data((self.nAnt,1024), scale=16, offset=3+3j, dtype=np.complex64)
+        nchan = 256
+        nFFT = 1024 // nchan
+        
+        with DataAccess.open(_SSMIF, 'r') as fh:
+            station = stations.parse_ssmif(fh)
+        antennas = station.antennas
+        
+        freq = np.fft.fftshift(np.fft.fftfreq(nchan, d=19.6e6) + 38e6)
+        signalsF = np.zeros((self.nAnt,nchan,nFFT), dtype=fakeData_np.dtype)
+        for i in range(self.nAnt):
+            for j in range(nFFT):
+                signalsF[i,:,j] = np.fft.fftshift( np.fft.fft(fakeData_np[i,j*nchan:(j+1)*nchan]) )
+                
+        blList, cps = fx.XMaster(freq, signalsF, antennas[:self.nAnt], gain_correct=False, return_baselines=True)
+        blList, cpsGC = fx.XMaster(freq, signalsF, antennas[:self.nAnt], gain_correct=True, return_baselines=True)
+        
+        # Every baseline should be divided by the cable gains of its two antennas
+        for bl,(ant1,ant2) in enumerate(blList):
+            gain = np.sqrt(ant1.cable.gain(freq)*ant2.cable.gain(freq))
+            np.testing.assert_allclose(cpsGC[bl,:], cps[bl,:]/gain, rtol=1e-5)
         
     def test_xengine_baselines(self):
         """Test that the return_baselines keyword works."""
@@ -1097,8 +1186,7 @@ class XStokes_tests(unittest.TestCase):
         warnings.simplefilter('ignore')
         np.random.seed(1234)
         
-    def run_xengine_test_complex(self, dtype, nchan=256, gain_correct=False,
-                                       return_baselines=False, phase_center='z'):
+    def run_xengine_test_complex(self, dtype, nchan=256, return_baselines=False, phase_center='z'):
         _, fakeData_np = _make_complex_data((self.nAnt,1024), scale=16, offset=3+3j, dtype=dtype)
         nFFT = 1024 // nchan
         
@@ -1120,10 +1208,13 @@ class XStokes_tests(unittest.TestCase):
                 signalsF[i,:,j] = np.fft.fftshift( np.fft.fft(fakeData_np[i,j*nchan:(j+1)*nchan]) )
                 
         cps = fx.XStokes(freq, signalsF, antennas[:self.nAnt],
-                         gain_correct=gain_correct,
                          return_baselines=return_baselines)
         if return_baselines:
             baselines, cps = cps
+            antsX = [a for a in antennas[:self.nAnt] if a.pol == 0]
+            antsY = [a for a in antennas[:self.nAnt] if a.pol == 1]
+            self.assertEqual([(a1.id, a2.id) for (a1,a2) in baselines],
+                             [(antsX[i].id, antsY[j].id) for i in range(len(antsX)) for j in range(i+1, len(antsX))])
             
         cps2 = np.zeros_like(cps)
         blc = 0
@@ -1153,7 +1244,27 @@ class XStokes_tests(unittest.TestCase):
     def test_correlator_gaincorrect(self):
         """Test appling gain correction to the correlator output."""
         
-        self.run_xengine_test_complex(np.complex64, gain_correct=True)
+        _, fakeData_np = _make_complex_data((self.nAnt,1024), scale=16, offset=3+3j, dtype=np.complex64)
+        nchan = 256
+        nFFT = 1024 // nchan
+        
+        with DataAccess.open(_SSMIF, 'r') as fh:
+            station = stations.parse_ssmif(fh)
+        antennas = station.antennas
+        
+        freq = np.fft.fftshift(np.fft.fftfreq(nchan, d=19.6e6) + 38e6)
+        signalsF = np.zeros((self.nAnt,nchan,nFFT), dtype=fakeData_np.dtype)
+        for i in range(self.nAnt):
+            for j in range(nFFT):
+                signalsF[i,:,j] = np.fft.fftshift( np.fft.fft(fakeData_np[i,j*nchan:(j+1)*nchan]) )
+                
+        blList, cps = fx.XStokes(freq, signalsF, antennas[:self.nAnt], gain_correct=False, return_baselines=True)
+        blList, cpsGC = fx.XStokes(freq, signalsF, antennas[:self.nAnt], gain_correct=True, return_baselines=True)
+        
+        # Every baseline should be divided by the cable gains of its two antennas
+        for bl,(ant1,ant2) in enumerate(blList):
+            gain = np.sqrt(ant1.cable.gain(freq)*ant2.cable.gain(freq))
+            np.testing.assert_allclose(cpsGC[:,bl,:], cps[:,bl,:]/gain, rtol=1e-5)
         
     def test_xengine_baselines(self):
         """Test that the return_baselines keyword works."""
@@ -1189,7 +1300,7 @@ class _XEngine_tests(unittest.TestCase):
         cps2 = _core.XEngine2(fakeDataCF32, fakeDataCF32, fakeValid, fakeValid)
         lsl.testing.assert_allclose(cps, cps2)
         
-    def test_xengine_3(self, nchan=256):
+    def test_xengine_3_ci8(self, nchan=256):
         """Test that _core.XEngine3 works with CI8 data"""
         
         fakeData = 10.0*np.random.rand(self.nAnt,nchan,16) + 3.0
@@ -1204,6 +1315,33 @@ class _XEngine_tests(unittest.TestCase):
         cps = _core.XEngine3(fakeDataCI8, fakeDataCI8, fakeValid, fakeValid)
         cps2 = _core.XEngine3(fakeDataCF32, fakeDataCF32, fakeValid, fakeValid)
         lsl.testing.assert_allclose(cps, cps2)
+        
+    def test_xengine_3(self, nchan=64, nFFT=16):
+        """Test _core.XEngine3 against numpy with partially valid data"""
+        
+        fakeX = np.random.randn(self.nAnt,nchan,nFFT) + 1j*np.random.randn(self.nAnt,nchan,nFFT)
+        fakeY = np.random.randn(self.nAnt,nchan,nFFT) + 1j*np.random.randn(self.nAnt,nchan,nFFT)
+        fakeX = fakeX.astype(np.complex64)
+        fakeY = fakeY.astype(np.complex64)
+        validX = (np.random.rand(self.nAnt,nFFT) > 0.25).astype(np.uint8)
+        validY = (np.random.rand(self.nAnt,nFFT) > 0.25).astype(np.uint8)
+        validX[:,0] = 1
+        validY[:,0] = 1
+        
+        cps = _core.XEngine3(fakeX, fakeY, validX, validY)
+        
+        # Numpy comparison - all stand pairs including autos, each product
+        # normalized by its own valid FFT count
+        cps2 = np.zeros_like(cps)
+        blc = 0
+        for i in range(self.nAnt):
+            for j in range(i, self.nAnt):
+                cps2[0,blc,:] = (fakeX[i]*fakeX[j].conj()).sum(axis=1) / (validX[i] & validX[j]).sum()
+                cps2[1,blc,:] = (fakeX[i]*fakeY[j].conj()).sum(axis=1) / (validX[i] & validY[j]).sum()
+                cps2[2,blc,:] = (fakeY[i]*fakeX[j].conj()).sum(axis=1) / (validY[i] & validX[j]).sum()
+                cps2[3,blc,:] = (fakeY[i]*fakeY[j].conj()).sum(axis=1) / (validY[i] & validY[j]).sum()
+                blc += 1
+        lsl.testing.assert_allclose(cps, cps2, rtol=1e-4)
 
 
 class fx_test_suite(unittest.TestSuite):
