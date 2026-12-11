@@ -1300,7 +1300,7 @@ class _XEngine_tests(unittest.TestCase):
         cps2 = _core.XEngine2(fakeDataCF32, fakeDataCF32, fakeValid, fakeValid)
         lsl.testing.assert_allclose(cps, cps2)
         
-    def test_xengine_3(self, nchan=256):
+    def test_xengine_3_ci8(self, nchan=256):
         """Test that _core.XEngine3 works with CI8 data"""
         
         fakeData = 10.0*np.random.rand(self.nAnt,nchan,16) + 3.0
@@ -1315,6 +1315,33 @@ class _XEngine_tests(unittest.TestCase):
         cps = _core.XEngine3(fakeDataCI8, fakeDataCI8, fakeValid, fakeValid)
         cps2 = _core.XEngine3(fakeDataCF32, fakeDataCF32, fakeValid, fakeValid)
         lsl.testing.assert_allclose(cps, cps2)
+        
+    def test_xengine_3(self, nchan=64, nFFT=16):
+        """Test _core.XEngine3 against numpy with partially valid data"""
+        
+        fakeX = np.random.randn(self.nAnt,nchan,nFFT) + 1j*np.random.randn(self.nAnt,nchan,nFFT)
+        fakeY = np.random.randn(self.nAnt,nchan,nFFT) + 1j*np.random.randn(self.nAnt,nchan,nFFT)
+        fakeX = fakeX.astype(np.complex64)
+        fakeY = fakeY.astype(np.complex64)
+        validX = (np.random.rand(self.nAnt,nFFT) > 0.25).astype(np.uint8)
+        validY = (np.random.rand(self.nAnt,nFFT) > 0.25).astype(np.uint8)
+        validX[:,0] = 1
+        validY[:,0] = 1
+        
+        cps = _core.XEngine3(fakeX, fakeY, validX, validY)
+        
+        # Numpy comparison - all stand pairs including autos, each product
+        # normalized by its own valid FFT count
+        cps2 = np.zeros_like(cps)
+        blc = 0
+        for i in range(self.nAnt):
+            for j in range(i, self.nAnt):
+                cps2[0,blc,:] = (fakeX[i]*fakeX[j].conj()).sum(axis=1) / (validX[i] & validX[j]).sum()
+                cps2[1,blc,:] = (fakeX[i]*fakeY[j].conj()).sum(axis=1) / (validX[i] & validY[j]).sum()
+                cps2[2,blc,:] = (fakeY[i]*fakeX[j].conj()).sum(axis=1) / (validY[i] & validX[j]).sum()
+                cps2[3,blc,:] = (fakeY[i]*fakeY[j].conj()).sum(axis=1) / (validY[i] & validY[j]).sum()
+                blc += 1
+        lsl.testing.assert_allclose(cps, cps2, rtol=1e-4)
 
 
 class fx_test_suite(unittest.TestSuite):
