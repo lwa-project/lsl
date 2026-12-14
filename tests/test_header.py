@@ -199,7 +199,180 @@ class header_tests(unittest.TestCase):
             
         d = header.parse_header(str(h))
         self.assertIn('_freeform', d['Notes'])
-        
+
+    def test_line_into_freeform_multiple(self):
+        """Test that multiple free-form lines stay separate in '_freeform'."""
+
+        h = header.BoxHeader(width=0)
+        with h.section('Filtered Stands'):
+            h.line("Stand 50")
+            h.line("Stand 105")
+
+        d = header.parse_header(str(h))
+        self.assertEqual(d['Filtered Stands']['_freeform'].splitlines(),
+                         ['Stand 50', 'Stand 105'])
+
+    def _roundtrip_all_styles(self, build):
+        """
+        Build the same header with each style, parse it back, and return a
+        dictionary of the results keyed by style name.
+        """
+
+        results = {}
+        for name, cls, comment in (('box', header.BoxHeader, '#'),
+                                   ('comment', header.CommentHeader, '#'),
+                                   ('text', header.TextHeader, '')):
+            h = cls(width=0)
+            build(h)
+            results[name] = header.parse_header(str(h), comment=comment)
+        return results
+
+    def test_roundtrip_section_after_key(self):
+        """Test that a section following a key at the same level round-trips."""
+
+        def build(h):
+            h.key_value('A', 1)
+            h.key_value('B', 2)
+            with h.section('Columns'):
+                h.line("1: first")
+
+        for name, d in self._roundtrip_all_styles(build).items():
+            with self.subTest(style=name):
+                self.assertEqual(d, {'A': 1, 'B': 2, 'Columns': {'1': 'first'}})
+
+    def test_roundtrip_nested_section_after_key(self):
+        """Test that a nested section following a sibling key round-trips."""
+
+        def build(h):
+            with h.section('Outer'):
+                h.key_value('a', 1)
+                with h.section('Inner'):
+                    h.key_value('b', 2)
+                h.key_value('c', 3)
+            h.key_value('d', 4)
+
+        for name, d in self._roundtrip_all_styles(build).items():
+            with self.subTest(style=name):
+                self.assertEqual(d, {'Outer': {'a': 1, 'Inner': {'b': 2}, 'c': 3},
+                                     'd': 4})
+
+    def test_empty_section_dropped(self):
+        """Test that an empty section is dropped with a warning when rendered."""
+
+        def build(h):
+            with h.section('Empty'):
+                pass
+            with h.section('Sibling'):
+                h.key_value('d', 4)
+            h.key_value('e', 5)
+
+        with self.assertLogs(header.LSL_LOGGER, level='WARNING') as cm:
+            results = self._roundtrip_all_styles(build)
+        self.assertEqual(len(cm.output), 3)       # one per style
+        for msg in cm.output:
+            self.assertIn("Dropping empty section 'Empty:'", msg)
+
+        for name, d in results.items():
+            with self.subTest(style=name):
+                self.assertEqual(d, {'Sibling': {'d': 4}, 'e': 5})
+
+    def test_nested_empty_sections_dropped(self):
+        """Test that a section containing only empty sections is also dropped."""
+
+        def build(h):
+            with h.section('Outer'):
+                with h.section('Inner'):
+                    pass
+            h.key_value('k', 1)
+
+        with self.assertLogs(header.LSL_LOGGER, level='WARNING') as cm:
+            results = self._roundtrip_all_styles(build)
+        self.assertEqual(len(cm.output), 6)       # Outer and Inner, per style
+        self.assertEqual(sum("'Outer:'" in msg for msg in cm.output), 3)
+        self.assertEqual(sum("'Inner:'" in msg for msg in cm.output), 3)
+
+        for name, d in results.items():
+            with self.subTest(style=name):
+                self.assertEqual(d, {'k': 1})
+
+    def test_nonempty_sections_not_dropped(self):
+        """Test that sections with content, including only a subsection with
+        content, render without a warning."""
+
+        def build(h):
+            with h.section('Outer'):
+                with h.section('Inner'):
+                    h.key_value('b', 2)
+            with h.section('Notes'):
+                h.line("some prose")
+            h.columns(['A'])
+
+        # assertNoLogs needs Python 3.10+ so log a sentinel and make sure it
+        # is the only thing captured
+        with self.assertLogs(header.LSL_LOGGER, level='WARNING') as cm:
+            results = self._roundtrip_all_styles(build)
+            header.LSL_LOGGER.warning('sentinel')
+        self.assertEqual(len(cm.output), 1)
+        self.assertIn('sentinel', cm.output[0])
+
+        for name, d in results.items():
+            with self.subTest(style=name):
+                self.assertEqual(d['Outer'], {'Inner': {'b': 2}})
+                self.assertEqual(d['Columns'], {'1': 'A'})
+
+    def test_roundtrip_settings_keys_columns(self):
+        """Test the section/top-level keys/columns layout used by the TBX
+        calibration scripts."""
+
+        def build(h):
+            with h.section('Settings'):
+                h.key_value('Method', 'point source')
+                h.key_value('Lower', '35.0 MHz')
+            h.blank()
+            h.key_value('Converged XX', True)
+            h.key_value('Converged YY', False)
+            h.blank()
+            h.columns(['Stand number', 'X pol delay'], column_units=['', 'ns'])
+
+        for name, d in self._roundtrip_all_styles(build).items():
+            with self.subTest(style=name):
+                self.assertEqual(d, {'Settings': {'Method': 'point source',
+                                                  'Lower': '35.0 MHz'},
+                                     'Converged XX': True,
+                                     'Converged YY': False,
+                                     'Columns': {'1': 'Stand number',
+                                                 '2': 'X pol delay [ns]'}})
+
+    def test_roundtrip_comment_in_value(self):
+        """Test that the comment character inside a value survives a round-trip."""
+
+        def build(h):
+            h.key_value('Note', 'channel #5')
+            h.key_value('Ends', 'issue #')
+            with h.section('S'):
+                h.key_value('Inner', '#1 of 2')
+
+        for name, d in self._roundtrip_all_styles(build).items():
+            with self.subTest(style=name):
+                self.assertEqual(d, {'Note': 'channel #5', 'Ends': 'issue #',
+                                     'S': {'Inner': '#1 of 2'}})
+
+    def test_roundtrip_rule(self):
+        """Test that rules between keys are skipped for every style."""
+
+        def build(h):
+            h.key_value('Before', True)
+            h.rule()
+            h.key_value('After', False)
+            h.blank()
+            h.rule()
+            with h.section('S'):
+                h.key_value('x', 1)
+
+        for name, d in self._roundtrip_all_styles(build).items():
+            with self.subTest(style=name):
+                self.assertEqual(d, {'Before': True, 'After': False, 'S': {'x': 1}})
+
     def test_timestamp(self):
         """Test that timestamp() adds a parseable key."""
         

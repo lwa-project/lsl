@@ -5,6 +5,7 @@ Module to help write simple structured headers to a terminal or file.
 """
 
 import os
+import re
 import sys
 import json
 import argparse
@@ -40,7 +41,8 @@ class _BaseHeader:
             width, _ = os.get_terminal_size()
         self.width = width
         self._curr_indent = indent    # Active indent level
-        self._base_indent = indent   # Base indent level
+        self._base_indent = indent    # Base indent level
+        self._parents = []            # Parent(s) for child tracking
         
         if self.width > 0:
             ewidth = self.effective_width
@@ -93,6 +95,9 @@ class _BaseHeader:
         to the current level inside the header.
         """
         
+        for parent in self._parents:
+            parent['nchild'] += 1
+            
         self._contents.append({'type': 'line',
                                'value': contents,
                                'indent': self._curr_indent
@@ -121,14 +126,17 @@ class _BaseHeader:
             name = name + ':'
         self._contents.append({'type': 'section',
                                'value': name,
-                               'indent': self._curr_indent
+                               'indent': self._curr_indent,
+                               'nchild': 0
                               })
         
         self._curr_indent += self._base_indent
+        self._parents.append(self._contents[-1])
         try:
             yield self
         finally:
             self._curr_indent -= self._base_indent
+            self._parents.pop()
             
     def key_value(self, key: str, value: Any):
         """
@@ -141,6 +149,9 @@ class _BaseHeader:
                   `line()`.
         """
         
+        for parent in self._parents:
+            parent['nchild'] += 1
+            
         self._contents.append({'type': 'key_value',
                                'key': key,
                                'raw_value': value,
@@ -252,6 +263,12 @@ class _BaseHeader:
                 fh.write(line+'\n')
                 
             else:
+                if entry['type'] == 'section':
+                    ## Is this an empty section?
+                    if entry['nchild'] == 0:
+                        LSL_LOGGER.warning(f"Dropping empty section '{entry['value']}'")
+                        continue
+                        
                 contents = str(entry['value'])
                 
                 indent = entry['indent']
@@ -366,7 +383,14 @@ def parse_header(contents: Union[str,List[str]], comment: str='#') -> Dict[str,A
         if not line.startswith(comment):
             continue
             
-        line = line.replace(comment, '').rstrip()
+        try:
+            # Assume a BoxHeader or CommentHeader structure
+            line = re.sub(rf"^{re.escape(comment)}+|{re.escape(comment)}?$", '', line).rstrip()
+        except re.error:
+            # Nope, must be a TextHeader and we'll need to catch rule lines
+            line = line.rstrip()
+            if line.count('#') == len(line):
+                line = ''
         if not line:
             continue
             
@@ -425,7 +449,10 @@ def parse_header(contents: Union[str,List[str]], comment: str='#') -> Dict[str,A
                     except IndexError:
                         last_item = '_freeform'
                         active[-1][last_item] = ''
-                    active[-1][last_item] += next_value.replace('... ', '')
+                    if next_value.startswith('... '):
+                        active[-1][last_item] += next_value.replace('... ', '')
+                    else:
+                        active[-1][last_item] += next_value + '\n'
                     if not will_continue:
                         try:
                             value = json.loads(active[-1][last_item])
@@ -481,42 +508,52 @@ def parse_header(contents: Union[str,List[str]], comment: str='#') -> Dict[str,A
                 active[-1][next_key] = next_value
                 
         else:
-            ## No change in the indent level, continued line or a key/value
-            ## pair.
-            will_continue = False
-            try:
-                next_line = contents[i+1]
-                if next_line.startswith(comment + ' '*curr_indent + '... '):
-                    will_continue = True
-            except IndexError:
-                pass
-                
-            if next_key == '':
-                ### It's a continued line
-                LSL_LOGGER.debug(f"  Processing as continuation of last key/value pair")
-                
-                try:
-                    last_item = list(active[-1].keys())[-1]
-                except IndexError:
-                    last_item = '_freeform'
-                    active[-1][last_item] = ''
-                active[-1][last_item] += next_value.replace('... ', '')
-                if not will_continue:
-                    try:
-                        value = json.loads(active[-1][last_item])
-                        active[-1][last_item] = value
-                    except json.decoder.JSONDecodeError:
-                        pass
+            ## No change in the indent level, new section, continued line, or a
+            ## key/value pair.
+            if next_value == '':
+                ## It's a section
+                LSL_LOGGER.debug(f"  Starting new section '{next_key}'")
+                active[-1][next_key] = {}
+                active.append(active[-1][next_key])
             else:
-                ## It's a key/value pair
-                LSL_LOGGER.debug(f"  Processing as key/value pair")
-                
-                if not will_continue:
+                ## Continued line or a key/value pair.
+                will_continue = False
+                try:
+                    next_line = contents[i+1]
+                    if next_line.startswith(comment + ' '*curr_indent + '... '):
+                        will_continue = True
+                except IndexError:
+                    pass
+                    
+                if next_key == '':
+                    ### It's a continued line
+                    LSL_LOGGER.debug(f"  Processing as continuation of last key/value pair")
+                    
                     try:
-                        next_value = json.loads(next_value)
-                    except json.decoder.JSONDecodeError:
-                        pass
-                active[-1][next_key] = next_value
-                
+                        last_item = list(active[-1].keys())[-1]
+                    except IndexError:
+                        last_item = '_freeform'
+                        active[-1][last_item] = ''
+                    if next_value.startswith('... '):
+                        active[-1][last_item] += next_value.replace('... ', '')
+                    else:
+                        active[-1][last_item] += next_value + '\n'
+                    if not will_continue:
+                        try:
+                            value = json.loads(active[-1][last_item])
+                            active[-1][last_item] = value
+                        except json.decoder.JSONDecodeError:
+                            pass
+                else:
+                    ## It's a key/value pair
+                    LSL_LOGGER.debug(f"  Processing as key/value pair")
+                    
+                    if not will_continue:
+                        try:
+                            next_value = json.loads(next_value)
+                        except json.decoder.JSONDecodeError:
+                            pass
+                    active[-1][next_key] = next_value
+                    
     return header
                 
