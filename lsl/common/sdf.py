@@ -2332,7 +2332,7 @@ def parse_sdf(filename):
                 obs_temp['dec'] = float(value)
                 continue
             if keyword == 'OBS_B':
-                if value != 'SIMPLE':
+                if value in ('HIGH_DR', '2'):
                     obs_temp['HighDR'] = True
                 continue
             if keyword == 'OBS_FREQ1':
