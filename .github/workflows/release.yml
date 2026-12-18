@@ -1,0 +1,39 @@
+name: "Release"
+on:
+  release:
+    types: [published]
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - uses: actions/checkout@v4
+      - name: "Check Version"
+        run: |
+          VERSION=$(cat VERSION)
+          if [[ "${GITHUB_REF_NAME}" != "v${VERSION}" ]]; then
+            echo "Release tag '${GITHUB_REF_NAME}' does not match VERSION '${VERSION}'"
+            exit 1
+          fi
+          if grep -qE '^[[:space:]]*tag_build' setup.cfg; then
+            echo "setup.cfg still sets tag_build; this would be a development release"
+            exit 1
+          fi
+      - name: "Build Package"
+        run: |
+          python -m pip install build
+          python -m build --sdist
+          ls -l dist
+          test -f "dist/lsl-$(cat VERSION).tar.gz"
+      - name: "Attach to Release"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" dist/*.tar.gz
+      - name: "Publish Package"
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_TOKEN }}
