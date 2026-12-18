@@ -14,6 +14,7 @@
  * Fail early during builds where single precision FFTW is not available
  * Improve header construction and parsing in lsl.common.header
  * Fixed a loss of precision in lsl.reader.base.FrameTimestamp when converting to seconds and fractional seconds
+ * Made lsl.astro.resolve_name more robust against name resolver service problems
 
 4.0.1:
  * Fixed a bug that caused the astrostatus.py script to crash

@@ -7,6 +7,7 @@ import sys
 import time
 import math
 import numpy as np
+from http.client import HTTPException
 from urllib.request import urlopen
 from urllib.parse import quote_plus
 from calendar import timegm
@@ -3545,7 +3546,7 @@ def resolve_name(name):
     """
     
     try:
-        with urlopen('https://cdsweb.u-strasbg.fr/cgi-bin/nph-sesame/-oxp/SNV?%s' % quote_plus(name)) as result:
+        with urlopen('https://cdsweb.u-strasbg.fr/cgi-bin/nph-sesame/-oxp/SNV?%s' % quote_plus(name), timeout=30) as result:
             tree = ElementTree.fromstring(result.read())
             target = tree.find('Target')
             service = target.find('Resolver')
@@ -3589,7 +3590,7 @@ def resolve_name(name):
             _posn = equ_posn.from_astropy(sc)
             _posn.resolved_by = service
             
-    except (IOError, AttributeError, ValueError, RuntimeError) as e:
+    except (IOError, HTTPException, ElementTree.ParseError, AttributeError, ValueError, RuntimeError) as e:
         raise RuntimeError(f"Failed to resolve source '{name}'")
         
     return _posn
