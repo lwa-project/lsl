@@ -189,7 +189,37 @@ class reader_tests(unittest.TestCase):
         
         v = f"{t0:d}"
         self.assertEqual(int(v), int(t0.unix))
-        
+
+    def test_timestamp_dp_roundtrip(self):
+        """Test FrameTimestamp DP timetag round trips at the tick level"""
+
+        fS = 196000000
+        base = 1766000000*fS
+        for d in (0, 1, 12345, 8192*1001, fS//2, fS-2, fS-1):
+            tt = base + d
+            t = FrameTimestamp.from_dp_timetag(tt)
+            self.assertEqual(t.dp_timetag, tt)
+            self.assertEqual(t[0], tt // fS)
+            self.assertEqual(t[0]*fS + int(round(t[1]*fS)), tt)
+            self.assertEqual(f"{t:d}", str(tt // fS))
+
+            t2 = FrameTimestamp.from_dp_timetag(tt + 8192)
+            self.assertAlmostEqual((t2[0] - t[0]) + (t2[1] - t[1]), 8192/fS, 10)
+
+        # Off-grid times are floored to the tick
+        t = FrameTimestamp(1766000000, 1 - 0.3/fS)
+        self.assertEqual(t.dp_timetag, base + fS - 1)
+
+        # In-place updates are seen through every reference
+        t = FrameTimestamp.from_dp_timetag(base + 12345)
+        t2 = t
+        t2 += 1
+        self.assertEqual(t[0], 1766000001)
+        self.assertEqual(t.dp_timetag, base + fS + 12345)
+        t2 -= 2
+        self.assertEqual(t[0], 1765999999)
+        self.assertEqual(t.dp_timetag, base - fS + 12345)
+
     ### TBX ###
     
     def test_tbx_read(self):

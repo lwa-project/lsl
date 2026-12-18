@@ -13,6 +13,7 @@
  * Fixed how U and V are computed for baselines in lsl.correlator.fx.FXStokes/XStokes
  * Fail early during builds where single precision FFTW is not available
  * Improve header construction and parsing in lsl.common.header
+ * Fixed a loss of precision in lsl.reader.base.FrameTimestamp when converting to seconds and fractional seconds
 
 4.0.1:
  * Fixed a bug that caused the astrostatus.py script to crash

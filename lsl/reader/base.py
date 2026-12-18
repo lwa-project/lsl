@@ -6,6 +6,7 @@ classes for all of the LSL readers.
 """
 
 import copy
+import math
 import numpy as np
 from functools import total_ordering
 from textwrap import fill as tw_fill
@@ -14,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from astropy.time import Time as AstroTime, TimeDelta as AstroDelta
 
 from lsl.common import ndp as ndp_common
-from lsl.astro import MJD_OFFSET
+from lsl.astro import MJD_OFFSET, UNIX_OFFSET, SECS_IN_DAY
 
 
 __version__ = '0.4'
@@ -326,6 +327,37 @@ class FrameBase(object):
             return False
 
 
+# Veltkamp splitter for float64:  2**27 + 1 splits a 53-bit mantissa into two
+# 26-bit halves whose products are exact
+_SPLITTER = 134217729.0
+
+
+def _two_sum(a, b):
+    """
+    Error-free sum of two floats, returned as (sum, error).
+    """
+    
+    x = a + b
+    eb = x - a
+    ea = x - eb
+    return x, (a - ea) + (b - eb)
+
+
+def _two_product(a, b):
+    """
+    Error-free product of two floats, returned as (product, error).
+    """
+    
+    x = a * b
+    c = _SPLITTER * a
+    ah = c - (c - a)
+    al = a - ah
+    c = _SPLITTER * b
+    bh = c - (c - b)
+    bl = b - bh
+    return x, al*bl - (((x - ah*bh) - al*bh) - ah*bl)
+
+
 @total_ordering
 class FrameTimestamp(object):
     """
@@ -408,9 +440,30 @@ class FrameTimestamp(object):
         dt = self._time.datetime
         return str(dt)
         
+    def _unix_parts(self):
+        """
+        Exact split of the UNIX time into integer and fractional seconds.
+        """
+        
+        t = self._time
+        if t.scale != 'utc':
+            t = t.utc
+        d, e1 = _two_sum(float(t.jd1), -UNIX_OFFSET)
+        d, e2 = _two_sum(d, float(t.jd2))
+        sec, e3 = _two_product(d, SECS_IN_DAY)
+        si = math.floor(sec)
+        sf = (sec - si) + (e3 + (e1 + e2)*SECS_IN_DAY)
+        while sf < 0:
+            si -= 1
+            sf += 1
+        while sf >= 1:
+            si += 1
+            sf -= 1
+        return si, sf
+        
     def __repr__(self):
-        t = self._time.unix
-        return "<FrameTimestamp i=%i, f=%.9f (%.9f %.9f)>" % (int(t), t-int(t), self._time.jd1, self._time.jd2)
+        si, sf = self._unix_parts()
+        return "<FrameTimestamp i=%i, f=%.9f (%.9f %.9f)>" % (si, sf, self._time.jd1, self._time.jd2)
         
     def __format__(self, format_spec):
         if format_spec == '' or format_spec[-1] == 's':
@@ -418,8 +471,7 @@ class FrameTimestamp(object):
         elif format_spec[-1] in ('e', 'E', 'f', 'F', 'g', 'G', 'n'):
             return format(float(self), format_spec)
         elif format_spec[-1] in ('d', 'n'):
-            t = self._time.unix
-            return format(int(t), format_spec)
+            return format(self._unix_parts()[0], format_spec)
         else:
             raise TypeError("unsupported format string passed to %s.__format__" % type(self).__name__)
             
@@ -427,11 +479,8 @@ class FrameTimestamp(object):
         return float(self._time.unix)
         
     def __getitem__(self, i):
-        t = self._time.unix
-        if i == 0:
-            return int(t)
-        elif i == 1:
-            return t - int(t)
+        if i in (0, 1):
+            return self._unix_parts()[i]
         else:
             raise IndexError
             
@@ -571,11 +620,10 @@ class FrameTimestamp(object):
         on January 1, 1970).
         """
         
-        sec = int(self._time.unix)
-        sec_frac = self._time - AstroTime(sec, format='unix', scale='utc')
+        sec, sec_frac = self._unix_parts()
         
         tt = sec * int(ndp_common.fS)
-        tt = tt + int(round(sec_frac.sec*ndp_common.fS, 2))
+        tt = tt + int(round(sec_frac*ndp_common.fS, 2))
         return tt
         
     @property
