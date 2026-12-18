@@ -6,6 +6,7 @@ import unittest
 import math
 import pickle
 import operator
+from http.client import HTTPException
 
 from lsl import astro
 from lsl.testing import assert_spatially_close
@@ -1531,11 +1532,14 @@ class astro_tests(unittest.TestCase):
         pos_B1919 = astro.equ_posn(290.4367292, 21.8839583)
         
         # The name resolver is an external service that is not always available
+        # so skip on network problems but not on other failures
         def resolve_or_skip(name):
             try:
                 return astro.resolve_name(name)
-            except RuntimeError:
-                self.skipTest(f"name resolver unavailable for '{name}'")
+            except RuntimeError as e:
+                if isinstance(e.__context__, (OSError, HTTPException)):
+                    self.skipTest(f"name resolver unavailable for '{name}'")
+                raise
 
         equ = resolve_or_skip("Barnard's star")
         assert_spatially_close((equ.ra, equ.dec),
